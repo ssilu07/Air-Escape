@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AirEscape 3D Asset Forge — Hero Fighter &amp; Missile Fleet (.GLB)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --pill-bg: rgba(13, 19, 33, 0.86);
+      --pill-border: rgba(255, 255, 255, 0.14);
+      --pill-hover: rgba(30, 41, 59, 0.96);
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --accent: #00e5ff;
+      --accent-green: #00e676;
+      --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #0b1324; color: var(--text-primary);
+    }
+
+    #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+    .hud-top-bar {
+      position: fixed; top: 14px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      flex-wrap: wrap; gap: 10px 14px; z-index: 20; pointer-events: none;
+    }
+
+    .status-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 999px;
+      background: var(--pill-bg); border: 1px solid var(--pill-border);
+      backdrop-filter: blur(12px); box-shadow: var(--shadow-soft);
+      font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+      pointer-events: auto;
+    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
+
+    .top-controls { display: flex; flex-wrap: wrap; gap: 7px; pointer-events: auto; }
+
+    .pill-btn {
+      appearance: none; border: 1px solid var(--pill-border);
+      background: var(--pill-bg); color: var(--text-primary);
+      padding: 7px 13px; border-radius: 999px; font-family: inherit;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+      backdrop-filter: blur(12px); box-shadow: var(--shadow-soft);
+      transition: all 0.16s ease;
+    }
+    .pill-btn:hover { background: var(--pill-hover); transform: translateY(-1px); }
+    .pill-btn.active { background: #0284c7; border-color: transparent; color: #fff; }
+
+    .asset-bar {
+      position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+      padding: 7px 12px; border-radius: 14px;
+      background: var(--pill-bg); border: 1px solid var(--pill-border);
+      backdrop-filter: blur(14px); box-shadow: var(--shadow-soft);
+      z-index: 20; width: max-content; max-width: calc(100vw - 24px);
+    }
+
+    .asset-btn {
+      appearance: none; border: 1px solid var(--pill-border);
+      background: rgba(255, 255, 255, 0.05); color: var(--text-primary);
+      padding: 6px 12px; border-radius: 9px; font-family: inherit;
+      font-size: 11.5px; font-weight: 700; cursor: pointer; transition: all 0.15s ease;
+    }
+    .asset-btn:hover { background: rgba(255, 255, 255, 0.15); }
+    .asset-btn.active { background: #00c853; border-color: transparent; color: #05131f; }
+
+    .bottom-dock {
+      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+      gap: 8px 10px; padding: 8px 14px; border-radius: 16px;
+      background: var(--pill-bg); border: 1px solid var(--pill-border);
+      backdrop-filter: blur(14px); box-shadow: var(--shadow-soft);
+      z-index: 20; width: max-content; max-width: calc(100vw - 24px);
+    }
+    .dock-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .dock-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
+    .dock-divider { width: 1px; height: 20px; background: var(--pill-border); }
+
+    .mini-btn {
+      appearance: none; border: 1px solid var(--pill-border);
+      background: rgba(255, 255, 255, 0.05); color: var(--text-primary);
+      padding: 6px 11px; border-radius: 9px; font-family: inherit;
+      font-size: 11.5px; font-weight: 600; cursor: pointer; transition: all 0.15s ease;
+    }
+    .mini-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .mini-btn.active { background: #ea580c; border-color: transparent; color: #fff; }
+    .mini-btn.export { background: linear-gradient(135deg, #0284c7, #00c853); border-color: transparent; color: #fff; font-weight: 700; }
+
+    .toast {
+      position: fixed; top: 68px; left: 50%; transform: translateX(-50%) translateY(-10px);
+      background: #0f172a; color: #fff; padding: 9px 18px; border-radius: 999px;
+      font-size: 13px; font-weight: 600; border: 1px solid rgba(0, 229, 255, 0.35);
+      opacity: 0; pointer-events: none; transition: all 0.24s ease; z-index: 50;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <div class="hud-top-bar">
+    <div class="status-badge">
+      <span class="status-dot"></span>
+      <span id="asset-title">AirEscape 3D Forge · Hero Fighter Jet</span>
+    </div>
+
+    <div class="top-controls">
+      <button class="pill-btn active" data-view="hero">Hero 3/4</button>
+      <button class="pill-btn" data-view="front">Front</button>
+      <button class="pill-btn" data-view="side">Side</button>
+      <button class="pill-btn" data-view="top">Top</button>
+      <button class="pill-btn active" id="btn-spin">Auto-Spin On</button>
+      <button class="pill-btn" id="btn-wireframe">Wireframe</button>
+    </div>
+  </div>
+
+  <div class="asset-bar" id="asset-bar">
+    <button class="asset-btn active" data-asset="plane">Hero Fighter Jet</button>
+    <button class="asset-btn" data-asset="homing">Homing Missile</button>
+    <button class="asset-btn" data-asset="straight">Supersonic Dart</button>
+    <button class="asset-btn" data-asset="bouncing">Ricochet Torpedo</button>
+    <button class="asset-btn" data-asset="cluster">Cluster Warhead</button>
+    <button class="asset-btn" data-asset="stealth">Stealth Cruise</button>
+    <button class="asset-btn" data-asset="boss">Titan Boss</button>
+    <button class="asset-btn" data-asset="fleet">All Fleet Lineup</button>
+  </div>
+
+  <div class="bottom-dock">
+    <div class="dock-group">
+      <span class="dock-label">Studio</span>
+      <button class="mini-btn active" data-env="dark">Showroom</button>
+      <button class="mini-btn" data-env="day">Sky Hangar</button>
+      <button class="mini-btn" data-env="sunset">Sunset Rim</button>
+    </div>
+
+    <div class="dock-divider"></div>
+
+    <div class="dock-group">
+      <button class="mini-btn active" id="btn-plinth">Floor Grid On</button>
+      <button class="mini-btn" id="btn-snapshot">Snapshot PNG</button>
+      <button class="mini-btn export" id="btn-export-glb">Export .GLB</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">Ready</div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+    // =========================================================================
+    // 1. STUDIO SCENE, PBR RENDERER & LIGHTING RIG
+    // =========================================================================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1324);
+    scene.fog = new THREE.FogExp2(0x0b1324, 0.02);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.75;
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 150);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.49;
+
+    const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.8);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.35);
+    keyLight.position.set(6.5, 10.5, 7.5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 36;
+    const sd = 8.5;
+    keyLight.shadow.camera.left = -sd;
+    keyLight.shadow.camera.right = sd;
+    keyLight.shadow.camera.top = sd;
+    keyLight.shadow.camera.bottom = -sd;
+    keyLight.shadow.bias = -0.0003;
+    keyLight.shadow.normalBias = 0.04;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.15);
+    rimLight.position.set(-7.0, 5.0, -6.5);
+    scene.add(rimLight);
+
+    // Showroom Floor & Grid (excluded from GLB export)
+    const stageGroup = new THREE.Group();
+    scene.add(stageGroup);
+
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x111a2e, roughness: 0.72, metalness: 0.18 });
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(20, 64), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    stageGroup.add(floor);
+
+    const grid = new THREE.GridHelper(18, 36, 0x334155, 0x1e293b);
+    grid.position.y = 0.005;
+    stageGroup.add(grid);
+
+    // =========================================================================
+    // 2. PROCEDURAL CANVAS MICRO-TEXTURES (ZERO EXTERNAL ASSETS)
+    // =========================================================================
+    function createBrushedMetalTexture(baseHex, stripeHex = null) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 256, 256);
+
+      // Subtle brushed metal lines + panel seams
+      for (let i = 0; i < 400; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.04)';
+        ctx.fillRect(0, Math.random() * 256, 256, 1.5);
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(4, 4, 248, 248);
+
+      if (stripeHex) {
+        ctx.fillStyle = stripeHex;
+        ctx.fillRect(0, 108, 256, 40);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function createHazardStripeTexture(bgHex, stripeHex) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = stripeHex;
+      for (let x = -256; x < 512; x += 36) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 18, 0);
+        ctx.lineTo(x + 18 - 120, 256);
+        ctx.lineTo(x - 120, 256);
+        ctx.closePath();
+        ctx.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    const trackedMaterials = [];
+    function trackMat(mat) {
+      trackedMaterials.push(mat);
+      return mat;
+    }
+    function cast(mesh) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+    function groundAndCenter(group) {
+      group.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(group);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      group.position.x -= center.x;
+      group.position.z -= center.z;
+      group.position.y -= box.min.y;
+      return box;
+    }
+
+    // Shared PBR helpers
+    const matDarkSteel = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.85 }));
+    const matTitanium = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.88 }));
+    const matGlowCyan = trackMat(new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x00e5ff, emissiveIntensity: 2.2, roughness: 0.15 }));
+    const matGlowOrange = trackMat(new THREE.MeshStandardMaterial({ color: 0xff6d00, emissive: 0xff5722, emissiveIntensity: 2.4, roughness: 0.15 }));
+    const matGlowRed = trackMat(new THREE.MeshStandardMaterial({ color: 0xff1744, emissive: 0xff1744, emissiveIntensity: 2.3, roughness: 0.15 }));
+    const matGlowPurple = trackMat(new THREE.MeshStandardMaterial({ color: 0xd500f9, emissive: 0xd500f9, emissiveIntensity: 2.2, roughness: 0.15 }));
+    const matGlowGreen = trackMat(new THREE.MeshStandardMaterial({ color: 0x00e676, emissive: 0x00e676, emissiveIntensity: 2.2, roughness: 0.15 }));
+
+    // =========================================================================
+    // 3. HERO 3D FIGHTER JET BUILDER (plane_hero.glb)
+    // =========================================================================
+    function buildHeroFighterJet() {
+      const g = new THREE.Group();
+      g.name = 'AirEscape_HeroFighterJet';
+
+      const matHull = trackMat(new THREE.MeshPhysicalMaterial({
+        map: createBrushedMetalTexture('#10b981', '#047857'),
+        color: 0xffffff, roughness: 0.26, metalness: 0.55, clearcoat: 0.85, clearcoatRoughness: 0.18
+      }));
+      const matTrim = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0xf8fafc, roughness: 0.24, metalness: 0.4, clearcoat: 0.9
+      }));
+      const matCanopy = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.45,
+        roughness: 0.06, metalness: 0.15, clearcoat: 1.0, transmission: 0.25
+      }));
+
+      // 1. Sculpted Lathe Fuselage (+Z forward)
+      const fusePts = [
+        new THREE.Vector2(0.001, 2.35), // Nose tip
+        new THREE.Vector2(0.14, 2.05),
+        new THREE.Vector2(0.28, 1.55),
+        new THREE.Vector2(0.39, 0.85),
+        new THREE.Vector2(0.44, 0.10),
+        new THREE.Vector2(0.42, -0.85),
+        new THREE.Vector2(0.35, -1.65),
+        new THREE.Vector2(0.28, -1.85),
+      ];
+      const fuseGeo = new THREE.LatheGeometry(fusePts, 32);
+      fuseGeo.rotateX(Math.PI / 2);
+      fuseGeo.scale(1.08, 0.72, 1.0);
+      const fuselage = cast(new THREE.Mesh(fuseGeo, matHull));
+      g.add(fuselage);
+
+      // Nose Radome Tip
+      const noseGeo = new THREE.ConeGeometry(0.14, 0.42, 24);
+      noseGeo.rotateX(Math.PI / 2);
+      const nose = cast(new THREE.Mesh(noseGeo, matDarkSteel));
+      nose.position.set(0, 0, 2.28);
+      g.add(nose);
+
+      // Dorsal Spine Ridge
+      const spine = cast(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 2.1), matTrim));
+      spine.position.set(0, 0.25, -0.35);
+      g.add(spine);
+
+      // Side Air Intakes (Left & Right)
+      [-0.44, 0.44].forEach(sx => {
+        const intake = cast(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.26, 1.25), matDarkSteel));
+        intake.position.set(sx, -0.04, 0.15);
+        g.add(intake);
+        const lip = cast(new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.28, 0.08), matTrim));
+        lip.position.set(sx, -0.04, 0.78);
+        g.add(lip);
+      });
+
+      // 2. Bubble Cockpit Canopy + Inner Frame
+      const canopyGeo = new THREE.SphereGeometry(0.32, 24, 18);
+      canopyGeo.scale(0.88, 0.68, 2.05);
+      const canopy = cast(new THREE.Mesh(canopyGeo, matCanopy));
+      canopy.position.set(0, 0.28, 0.72);
+      g.add(canopy);
+
+      const canopyRing = cast(new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.032, 10, 28), matDarkSteel));
+      canopyRing.rotation.x = Math.PI / 2;
+      canopyRing.scale.set(1.0, 2.1, 1.0);
+      canopyRing.position.set(0, 0.22, 0.72);
+      g.add(canopyRing);
+
+      // 3. Swept Delta Main Wings (ExtrudeGeometry with Bevel)
+      const wingShape = new THREE.Shape();
+      wingShape.moveTo(0.32, 0.65);
+      wingShape.lineTo(2.35, -0.55);
+      wingShape.lineTo(2.35, -0.95);
+      wingShape.lineTo(0.32, -0.78);
+      wingShape.closePath();
+
+      const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+        depth: 0.07, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 3
+      });
+      wingGeo.rotateX(-Math.PI / 2);
+
+      const wingR = cast(new THREE.Mesh(wingGeo, matHull));
+      wingR.position.set(0, -0.03, 0);
+      g.add(wingR);
+
+      const wingL = cast(new THREE.Mesh(wingGeo, matHull));
+      wingL.scale.x = -1;
+      wingL.position.set(0, -0.03, 0);
+      g.add(wingL);
+
+      // Wingtip Missiles / Navigation Lights
+      [[-2.36, matGlowRed], [2.36, matGlowGreen]].forEach(([x, lightMat]) => {
+        const rail = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.75, 12), matTitanium));
+        rail.rotation.x = Math.PI / 2;
+        rail.position.set(x, 0.0, -0.72);
+        g.add(rail);
+        const nav = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), lightMat);
+        nav.position.set(x, 0.0, -0.32);
+        g.add(nav);
+      });
+
+      // Under-wing Twin Cannons
+      [-0.88, 0.88].forEach(x => {
+        const pod = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.85, 14), matDarkSteel));
+        pod.rotation.x = Math.PI / 2;
+        pod.position.set(x, -0.14, 0.15);
+        g.add(pod);
+        const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.25, 10), matGlowCyan);
+        muzzle.rotation.x = Math.PI / 2;
+        muzzle.position.set(x, -0.14, 0.65);
+        g.add(muzzle);
+      });
+
+      // 4. Twin Canted Vertical Tail Stabilizers
+      const finShape = new THREE.Shape();
+      finShape.moveTo(0, 0);
+      finShape.lineTo(0.85, 0);
+      finShape.lineTo(0.32, 0.92);
+      finShape.lineTo(-0.08, 0.92);
+      finShape.closePath();
+
+      const finGeo = new THREE.ExtrudeGeometry(finShape, {
+        depth: 0.05, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2
+      });
+      finGeo.rotateY(Math.PI / 2);
+
+      [-0.36, 0.36].forEach(sx => {
+        const fin = cast(new THREE.Mesh(finGeo, matTrim));
+        fin.position.set(sx, 0.12, -0.92);
+        fin.rotation.z = sx > 0 ? -0.24 : 0.24;
+        g.add(fin);
+      });
+
+      // Horizontal Tail Elevators
+      const elevShape = new THREE.Shape();
+      elevShape.moveTo(0.25, -1.15);
+      elevShape.lineTo(1.18, -1.58);
+      elevShape.lineTo(1.18, -1.82);
+      elevShape.lineTo(0.25, -1.68);
+      elevShape.closePath();
+      const elevGeo = new THREE.ExtrudeGeometry(elevShape, {
+        depth: 0.045, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2
+      });
+      elevGeo.rotateX(-Math.PI / 2);
+      const elevR = cast(new THREE.Mesh(elevGeo, matDarkSteel));
+      const elevL = cast(new THREE.Mesh(elevGeo, matDarkSteel));
+      elevL.scale.x = -1;
+      g.add(elevR, elevL);
+
+      // 5. Twin Afterburner Thruster Nozzles + Glowing Plasma Core
+      [-0.22, 0.22].forEach(sx => {
+        const nozzle = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.42, 20), matDarkSteel));
+        nozzle.rotation.x = Math.PI / 2;
+        nozzle.position.set(sx, -0.02, -1.92);
+        g.add(nozzle);
+
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.026, 10, 20), matGlowCyan);
+        ring.position.set(sx, -0.02, -2.12);
+        g.add(ring);
+
+        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.65, 16), matGlowCyan);
+        flame.rotation.x = -Math.PI / 2;
+        flame.position.set(sx, -0.02, -2.42);
+        g.add(flame);
+      });
+
+      return g;
+    }
+
+    // =========================================================================
+    // 4. MISSILE FLEET BUILDERS (5 TYPES + TITAN BOSS)
+    // =========================================================================
+
+    function addCruciformFins(parent, count, zPos, span, chord, thick, mat) {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0);
+      shape.lineTo(span, -chord * 0.35);
+      shape.lineTo(span, -chord);
+      shape.lineTo(0, -chord * 0.85);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: thick, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2
+      });
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, thick * 0.5, 0);
+
+      for (let i = 0; i < count; i++) {
+        const pivot = new THREE.Group();
+        pivot.position.z = zPos;
+        pivot.rotation.z = (i * Math.PI * 2) / count + Math.PI / 4;
+        const fin = cast(new THREE.Mesh(geo, mat));
+        pivot.add(fin);
+        parent.add(pivot);
+      }
+    }
+
+    // 4A. HOMING MISSILE (Red/White Heat-Seeker with IR Glass Dome)
+    function buildHomingMissile() {
+      const g = new THREE.Group();
+      g.name = 'Missile_Homing';
+
+      const matBody = trackMat(new THREE.MeshPhysicalMaterial({
+        map: createBrushedMetalTexture('#f1f5f9', '#dc2626'),
+        roughness: 0.28, metalness: 0.45, clearcoat: 0.75
+      }));
+      const matRed = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0xff1744, roughness: 0.25, metalness: 0.4, clearcoat: 0.85
+      }));
+      const matHazard = trackMat(new THREE.MeshStandardMaterial({
+        map: createHazardStripeTexture('#1e293b', '#facc15'), roughness: 0.4, metalness: 0.3
+      }));
+
+      // Main cylindrical fuselage
+      const body = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 2.2, 24), matBody));
+      body.rotation.x = Math.PI / 2;
+      g.add(body);
+
+      // Hazard collar ring
+      const hazard = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.252, 0.252, 0.22, 24), matHazard));
+      hazard.rotation.x = Math.PI / 2;
+      hazard.position.z = 0.65;
+      g.add(hazard);
+
+      // Tapered red nose + glowing IR seeker dome
+      const cone = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.24, 0.55, 24), matRed));
+      cone.rotation.x = Math.PI / 2;
+      cone.position.z = 1.37;
+      g.add(cone);
+
+      const seeker = new THREE.Mesh(new THREE.SphereGeometry(0.115, 20, 16), matGlowRed);
+      seeker.position.z = 1.65;
+      g.add(seeker);
+
+      // Forward canard fins + Rear cruciform fins
+      addCruciformFins(g, 4, 0.95, 0.42, 0.28, 0.025, matDarkSteel);
+      addCruciformFins(g, 4, -0.58, 0.68, 0.58, 0.032, matRed);
+
+      // Thruster bell + flame
+      const nozzle = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.23, 0.28, 20), matDarkSteel));
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.z = -1.24;
+      g.add(nozzle);
+
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.65, 16), matGlowOrange);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.z = -1.68;
+      g.add(flame);
+
+      return g;
+    }
+
+    // 4B. STRAIGHT SUPERSONIC DART (Orange & Graphite Needle Rocket)
+    function buildStraightRocket() {
+      const g = new THREE.Group();
+      g.name = 'Missile_Straight_Supersonic';
+
+      const matOrange = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0xff6d00, roughness: 0.22, metalness: 0.5, clearcoat: 0.9
+      }));
+
+      // Ultra-sleek Lathe body
+      const pts = [
+        new THREE.Vector2(0.001, 2.05),
+        new THREE.Vector2(0.12, 1.45),
+        new THREE.Vector2(0.20, 0.75),
+        new THREE.Vector2(0.21, -1.15),
+        new THREE.Vector2(0.16, -1.45)
+      ];
+      const lathe = new THREE.LatheGeometry(pts, 28);
+      lathe.rotateX(Math.PI / 2);
+      g.add(cast(new THREE.Mesh(lathe, matDarkSteel)));
+
+      // Orange booster sleeve
+      const sleeve = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.222, 0.222, 0.95, 24), matOrange));
+      sleeve.rotation.x = Math.PI / 2;
+      sleeve.position.z = -0.25;
+      g.add(sleeve);
+
+      // Titanium nose spike
+      const spike = cast(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.35, 16), matTitanium));
+      spike.rotation.x = Math.PI / 2;
+      spike.position.z = 2.12;
+      g.add(spike);
+
+      // Long dorsal/ventral strakes + 4 swept tail fins
+      addCruciformFins(g, 4, -0.78, 0.62, 0.68, 0.028, matOrange);
+
+      // Glowing plasma ring + long supersonic exhaust
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 10, 20), matGlowOrange);
+      ring.position.z = -1.48;
+      g.add(ring);
+
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.95, 16), matGlowOrange);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.z = -1.92;
+      g.add(flame);
+
+      return g;
+    }
+
+    // 4C. BOUNCING RICOCHET TORPEDO (Cyan Kinetic Bumper)
+    function buildBouncingMissile() {
+      const g = new THREE.Group();
+      g.name = 'Missile_Bouncing_Ricochet';
+
+      const matBody = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0x0ea5e9, roughness: 0.24, metalness: 0.55, clearcoat: 0.9
+      }));
+
+      const body = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.45, 12, 24), matBody));
+      body.rotation.x = Math.PI / 2;
+      g.add(body);
+
+      // Heavy shock-absorbing bumper torus around nose & mid-body
+      [0.65, 0.0, -0.55].forEach((z, idx) => {
+        const r = idx === 0 ? 0.34 : 0.31;
+        const bumper = cast(new THREE.Mesh(new THREE.TorusGeometry(r, 0.055, 12, 28), idx === 1 ? matGlowCyan : matDarkSteel));
+        bumper.position.z = z;
+        g.add(bumper);
+      });
+
+      // Glowing nose kinetic cap
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 16), matGlowCyan);
+      cap.position.z = 0.92;
+      g.add(cap);
+
+      // Stubby reinforced 4 fins
+      addCruciformFins(g, 4, -0.65, 0.55, 0.42, 0.045, matTitanium);
+
+      const thruster = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 16), matGlowCyan);
+      thruster.rotation.x = -Math.PI / 2;
+      thruster.position.z = -1.28;
+      g.add(thruster);
+
+      return g;
+    }
+
+    // 4D. CLUSTER WARHEAD (Purple Multi-Pod Canister)
+    function buildClusterMissile() {
+      const g = new THREE.Group();
+      g.name = 'Missile_Cluster_Warhead';
+
+      const matArmor = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0x6b21a8, roughness: 0.32, metalness: 0.55, clearcoat: 0.7
+      }));
+
+      // Heavy wide core cylinder
+      const core = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 1.9, 24), matDarkSteel));
+      core.rotation.x = Math.PI / 2;
+      g.add(core);
+
+      // Armored nose shroud
+      const nose = cast(new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.65, 8), matArmor));
+      nose.rotation.x = Math.PI / 2;
+      nose.position.z = 1.25;
+      g.add(nose);
+
+      // 3 External glowing mini-missile submunition pods mounted radially!
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI * 2) / 3;
+        const px = Math.cos(a) * 0.36;
+        const py = Math.sin(a) * 0.36;
+        const pod = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.72, 8, 16), matArmor));
+        pod.rotation.x = Math.PI / 2;
+        pod.position.set(px, py, 0.15);
+        g.add(pod);
+
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.10, 14, 12), matGlowPurple);
+        tip.position.set(px, py, 0.58);
+        g.add(tip);
+      }
+
+      // 6 heavy stabilizer fins
+      addCruciformFins(g, 6, -0.58, 0.68, 0.52, 0.036, matArmor);
+
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.65, 16), matGlowPurple);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.z = -1.32;
+      g.add(flame);
+
+      return g;
+    }
+
+    // 4E. STEALTH CRUISE MISSILE (Faceted Matte-Black Chined Body)
+    function buildStealthMissile() {
+      const g = new THREE.Group();
+      g.name = 'Missile_Stealth_Cruise';
+
+      const matStealth = trackMat(new THREE.MeshStandardMaterial({
+        color: 0x1e293b, roughness: 0.72, metalness: 0.35, flatShading: true
+      }));
+      const matSlate = trackMat(new THREE.MeshStandardMaterial({
+        color: 0x475569, roughness: 0.6, metalness: 0.5, flatShading: true
+      }));
+
+      // Diamond chined fuselage via ExtrudeGeometry
+      const chine = new THREE.Shape();
+      chine.moveTo(0, 0.22);
+      chine.lineTo(0.36, 0.02);
+      chine.lineTo(0.22, -0.18);
+      chine.lineTo(-0.22, -0.18);
+      chine.lineTo(-0.36, 0.02);
+      chine.closePath();
+
+      const bodyGeo = new THREE.ExtrudeGeometry(chine, {
+        depth: 2.1, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 1
+      });
+      bodyGeo.center();
+      g.add(cast(new THREE.Mesh(bodyGeo, matStealth)));
+
+      // Angular faceted stealth nose
+      const noseGeo = new THREE.ConeGeometry(0.36, 0.85, 4);
+      noseGeo.rotateY(Math.PI / 4);
+      noseGeo.rotateX(Math.PI / 2);
+      noseGeo.scale(1.0, 0.55, 1.0);
+      const nose = cast(new THREE.Mesh(noseGeo, matSlate));
+      nose.position.z = 1.48;
+      g.add(nose);
+
+      // Swept Stealth Wings
+      const wShape = new THREE.Shape();
+      wShape.moveTo(0.25, 0.35);
+      wShape.lineTo(1.25, -0.45);
+      wShape.lineTo(1.15, -0.78);
+      wShape.lineTo(0.25, -0.45);
+      wShape.closePath();
+      const wGeo = new THREE.ExtrudeGeometry(wShape, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 1 });
+      wGeo.rotateX(-Math.PI / 2);
+      const wR = cast(new THREE.Mesh(wGeo, matStealth));
+      const wL = cast(new THREE.Mesh(wGeo, matStealth));
+      wL.scale.x = -1;
+      g.add(wR, wL);
+
+      // Glowing stealth slit vents
+      [-0.22, 0.22].forEach(sx => {
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.95), matGlowCyan);
+        slit.position.set(sx, 0.14, 0.1);
+        g.add(slit);
+      });
+
+      // Twin V-Tail
+      [-0.22, 0.22].forEach(sx => {
+        const tail = cast(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.55, 0.45), matSlate));
+        tail.position.set(sx, 0.25, -0.88);
+        tail.rotation.z = sx > 0 ? -0.55 : 0.55;
+        g.add(tail);
+      });
+
+      return g;
+    }
+
+    // 4F. TITAN BOSS INTERCEPTOR (Massive Armored Reactor Core + Rotating Vanes)
+    function buildTitanBoss() {
+      const g = new THREE.Group();
+      g.name = 'Boss_Titan_Interceptor';
+
+      const matObsidian = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0x0f172a, roughness: 0.32, metalness: 0.82, clearcoat: 0.6
+      }));
+      const matCrimson = trackMat(new THREE.MeshPhysicalMaterial({
+        color: 0xb91c1c, roughness: 0.26, metalness: 0.65, clearcoat: 0.85
+      }));
+
+      // Central armored reactor sphere + glowing inner core
+      g.add(cast(new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 1), matObsidian)));
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.68, 24, 20), matGlowRed));
+
+      // Equatorial armor ring
+      const eqRing = cast(new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.14, 14, 32), matCrimson));
+      eqRing.rotation.x = Math.PI / 2;
+      g.add(eqRing);
+
+      // 4 Heavy Mechanical Armored Vanes
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI * 2) / 4;
+        const arm = new THREE.Group();
+        arm.rotation.y = a;
+
+        const strut = cast(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.35, 1.35), matObsidian));
+        strut.position.z = 1.45;
+        arm.add(strut);
+
+        const blade = cast(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.58, 0.95), matCrimson));
+        blade.position.set(0, 0.12, 1.95);
+        arm.add(blade);
+
+        const emitter = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), matGlowOrange);
+        emitter.position.set(0, 0, 2.38);
+        arm.add(emitter);
+
+        g.add(arm);
+      }
+
+      return g;
+    }
+
+    // =========================================================================
+    // 5. ASSET SWITCHING, FLEET LINEUP & CLEAN .GLB EXPORT
+    // =========================================================================
+    const ASSETS = {
+      plane:    { title: 'Hero Fighter Jet (plane_hero.glb)',        file: 'plane_hero.glb',         build: buildHeroFighterJet },
+      homing:   { title: 'Homing Missile (missile_homing.glb)',      file: 'missile_homing.glb',     build: buildHomingMissile },
+      straight: { title: 'Supersonic Dart (missile_straight.glb)',   file: 'missile_straight.glb',   build: buildStraightRocket },
+      bouncing: { title: 'Ricochet Torpedo (missile_bouncing.glb)',  file: 'missile_bouncing.glb',   build: buildBouncingMissile },
+      cluster:  { title: 'Cluster Warhead (missile_cluster.glb)',    file: 'missile_cluster.glb',    build: buildClusterMissile },
+      stealth:  { title: 'Stealth Cruise (missile_stealth.glb)',     file: 'missile_stealth.glb',    build: buildStealthMissile },
+      boss:     { title: 'Titan Boss (missile_boss_titan.glb)',      file: 'missile_boss_titan.glb', build: buildTitanBoss },
+      fleet:    { title: 'Complete AirEscape 3D Fleet Lineup',       file: 'airescape_fleet.glb',    build: () => {
+        const group = new THREE.Group();
+        group.name = 'AirEscape_CompleteFleet';
+        const plane = buildHeroFighterJet();
+        plane.position.set(0, 0.35, 0);
+        group.add(plane);
+
+        const missiles = [
+          buildHomingMissile(),
+          buildStraightRocket(),
+          buildBouncingMissile(),
+          buildClusterMissile(),
+          buildStealthMissile()
+        ];
+        missiles.forEach((m, i) => {
+          m.position.set((i - 2) * 2.1, 0.35, 3.6);
+          group.add(m);
+        });
+
+        const boss = buildTitanBoss();
+        boss.position.set(0, 0.4, -4.4);
+        group.add(boss);
+        return group;
+      }}
+    };
+
+    const modelRoot = new THREE.Group();
+    modelRoot.name = 'AirEscapeModelRoot';
+    scene.add(modelRoot);
+
+    let currentKey = 'plane';
+    let currentRadius = 3.0;
+    let currentTargetY = 0.6;
+    let autoSpin = true;
+    let isWireframe = false;
+
+    function loadAsset(key) {
+      currentKey = key;
+      while (modelRoot.children.length > 0) modelRoot.remove(modelRoot.children[0]);
+      modelRoot.position.set(0, 0, 0);
+      modelRoot.rotation.set(0, 0, 0);
+
+      const entry = ASSETS[key];
+      const built = entry.build();
+      modelRoot.add(built);
+
+      const box = groundAndCenter(modelRoot);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      currentRadius = Math.max(size.x, size.y, size.z) * 0.68;
+      currentTargetY = Math.max(0.35, size.y * 0.48);
+
+      document.getElementById('asset-title').textContent = `AirEscape 3D Forge · ${entry.title}`;
+      document.querySelectorAll('.asset-btn').forEach(b => b.classList.toggle('active', b.dataset.asset === key));
+      setCameraView('hero');
+    }
+
+    function setCameraView(mode) {
+      controls.target.set(0, currentTargetY, 0);
+      if (mode === 'front') camera.position.set(0, currentTargetY + 0.5, currentRadius * 2.45);
+      else if (mode === 'side') camera.position.set(currentRadius * 2.45, currentTargetY + 0.5, 0);
+      else if (mode === 'top') camera.position.set(0, currentRadius * 3.1, 0.01);
+      else camera.position.set(currentRadius * 1.85, currentTargetY + currentRadius * 1.1, currentRadius * 1.95);
+      controls.update();
+    }
+
+    document.querySelectorAll('.asset-btn').forEach(btn => {
+      btn.addEventListener('click', () => loadAsset(btn.dataset.asset));
+    });
+
+    document.querySelectorAll('[data-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b === btn));
+        setCameraView(btn.dataset.view);
+      });
+    });
+
+    document.querySelectorAll('[data-env]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-env]').forEach(b => b.classList.toggle('active', b === btn));
+        const env = btn.dataset.env;
+        if (env === 'day') {
+          scene.background.set(0x8ecae6); scene.fog.color.set(0x8ecae6);
+          floorMat.color.set(0x475569); keyLight.color.set(0xfffbeb); keyLight.intensity = 2.5; hemiLight.intensity = 1.05;
+        } else if (env === 'sunset') {
+          scene.background.set(0x1e1633); scene.fog.color.set(0x1e1633);
+          floorMat.color.set(0x1a132b); keyLight.color.set(0xff9e64); keyLight.intensity = 2.6; hemiLight.intensity = 0.6;
+        } else {
+          scene.background.set(0x0b1324); scene.fog.color.set(0x0b1324);
+          floorMat.color.set(0x111a2e); keyLight.color.set(0xfff7ed); keyLight.intensity = 2.35; hemiLight.intensity = 0.8;
+        }
+      });
+    });
+
+    document.getElementById('btn-spin').addEventListener('click', (e) => {
+      autoSpin = !autoSpin;
+      e.currentTarget.classList.toggle('active', autoSpin);
+      e.currentTarget.textContent = autoSpin ? 'Auto-Spin On' : 'Auto-Spin Off';
+    });
+
+    document.getElementById('btn-wireframe').addEventListener('click', (e) => {
+      isWireframe = !isWireframe;
+      trackedMaterials.forEach(m => { m.wireframe = isWireframe; });
+      e.currentTarget.classList.toggle('active', isWireframe);
+    });
+
+    document.getElementById('btn-plinth').addEventListener('click', (e) => {
+      stageGroup.visible = !stageGroup.visible;
+      e.currentTarget.classList.toggle('active', stageGroup.visible);
+      e.currentTarget.textContent = stageGroup.visible ? 'Floor Grid On' : 'Floor Grid Off';
+    });
+
+    document.getElementById('btn-snapshot').addEventListener('click', () => {
+      renderer.render(scene, camera);
+      const a = document.createElement('a');
+      a.download = ASSETS[currentKey].file.replace('.glb', '.png');
+      a.href = renderer.domElement.toDataURL('image/png');
+      a.click();
+      showToast('PNG Snapshot saved!');
+    });
+
+    document.getElementById('btn-export-glb').addEventListener('click', () => {
+      const filename = ASSETS[currentKey].file;
+      showToast(`Exporting ${filename}...`);
+      new GLTFExporter().parse(
+        modelRoot,
+        (res) => {
+          const url = URL.createObjectURL(new Blob([res], { type: 'model/gltf-binary' }));
+          const a = document.createElement('a');
+          a.download = filename;
+          a.href = url;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          showToast(`${filename} exported!`);
+        },
+        (err) => { console.error(err); showToast('Export failed'); },
+        { binary: true }
+      );
+    });
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2200);
+    }
+
+    loadAsset('plane');
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      if (autoSpin) modelRoot.rotation.y += dt * 0.45;
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
