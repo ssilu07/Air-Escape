@@ -712,8 +712,9 @@ namespace AirEscape.Engine
         {
             _spawnCount++;
             Vector3 pPos = Player.transform.position;
-            float angle = Random.Range(0f, Mathf.PI * 2f);
-            Vector3 spawnPos = pPos + new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * 28f;
+            // Spawn in the forward/flank 200-degree arc at 44u distance so players clearly see missiles approaching & have time to dodge!
+            float angle = Random.Range(-100f, 100f) * Mathf.Deg2Rad;
+            Vector3 spawnPos = pPos + new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * 44f;
             float toPlayer = Mathf.Atan2(pPos.x - spawnPos.x, pPos.z - spawnPos.z);
 
             MissileType type = MissileType.Homing;

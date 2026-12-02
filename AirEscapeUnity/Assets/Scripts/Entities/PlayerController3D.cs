@@ -80,13 +80,8 @@ namespace AirEscape.Entities
         private void BuildShieldDome()
         {
             if (_shieldDome != null) Destroy(_shieldDome);
-            _shieldDome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            _shieldDome.name = "ShieldDome";
-            Destroy(_shieldDome.GetComponent<Collider>());
-            _shieldDome.transform.SetParent(transform, false);
-            _shieldDome.transform.localScale = Vector3.one * 2.9f;
-            _shieldDome.GetComponent<Renderer>().sharedMaterial =
-                VisualFactory3D.CreateTransparentMaterial(Palette.ShieldBlue, 0.28f, Palette.ShieldBlue, 1.8f);
+            var shieldMat = VisualFactory3D.CreateTransparentMaterial(Palette.ShieldBlue, 0.28f, Palette.ShieldBlue, 1.8f);
+            _shieldDome = VisualFactory3D.CreatePart(PrimitiveType.Sphere, "ShieldDome", transform, Vector3.zero, Vector3.zero, Vector3.one * 3.4f, shieldMat);
             _shieldDome.SetActive(false);
         }
 

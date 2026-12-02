@@ -63,8 +63,7 @@ namespace AirEscape.Entities
         private void BuildVisual()
         {
             if (_visualRoot != null) Destroy(_visualRoot.gameObject);
-            _visualRoot = new GameObject("VisualRoot").transform;
-            _visualRoot.SetParent(transform, false);
+            _visualRoot = VisualFactory3D.BuildMissileVisual(transform, Type, IsClusterMini);
 
             Color bodyColor = Type switch
             {
@@ -74,27 +73,14 @@ namespace AirEscape.Entities
                 MissileType.Stealth => Palette.MissileStealth,
                 _ => Palette.MissileRed
             };
-
             float s = IsClusterMini ? 0.65f : 1.0f;
-            var bodyMat = VisualFactory3D.CreateLitMaterial(bodyColor, 0.5f, 0.7f, bodyColor, 0.8f);
-            var tipMat = VisualFactory3D.CreateUnlitEmissive(Color.white, 1.5f);
-            var finMat = VisualFactory3D.CreateLitMaterial(Palette.Hex(0x263238), 0.6f, 0.5f);
-
-            VisualFactory3D.CreatePart(PrimitiveType.Cylinder, "Body", _visualRoot,
-                Vector3.zero, new Vector3(90f, 0f, 0f), new Vector3(0.35f * s, 0.7f * s, 0.35f * s), bodyMat);
-            VisualFactory3D.CreatePart(PrimitiveType.Sphere, "Warhead", _visualRoot,
-                new Vector3(0f, 0f, 0.75f * s), Vector3.zero, new Vector3(0.32f * s, 0.32f * s, 0.45f * s), tipMat);
-            VisualFactory3D.CreatePart(PrimitiveType.Cube, "FinsH", _visualRoot,
-                new Vector3(0f, 0f, -0.55f * s), Vector3.zero, new Vector3(0.95f * s, 0.05f * s, 0.35f * s), finMat);
-            VisualFactory3D.CreatePart(PrimitiveType.Cube, "FinsV", _visualRoot,
-                new Vector3(0f, 0f, -0.55f * s), Vector3.zero, new Vector3(0.05f * s, 0.95f * s, 0.35f * s), finMat);
 
             var trail = gameObject.GetComponent<TrailRenderer>();
             if (trail == null) trail = gameObject.AddComponent<TrailRenderer>();
-            trail.time = 0.45f;
-            trail.startWidth = 0.22f * s;
+            trail.time = 0.55f;
+            trail.startWidth = 0.24f * s;
             trail.endWidth = 0.02f;
-            trail.sharedMaterial = VisualFactory3D.CreateUnlitEmissive(bodyColor, 1.2f);
+            trail.sharedMaterial = VisualFactory3D.CreateUnlitEmissive(bodyColor, 1.35f);
             trail.Clear();
 
             _renderers = _visualRoot.GetComponentsInChildren<Renderer>();

@@ -7,10 +7,12 @@ namespace AirEscape.Engine
     /// </summary>
     public class GameCamera3D : MonoBehaviour
     {
-        public Vector3 FollowOffset = new(0f, 34f, -15f);
-        public Vector3 LookAheadOffset = new(0f, 0f, 9f);
-        public float BaseFov = 58f;
-        public float BoostFov = 68f;
+        // Tactical 3D angled chase camera: showcases the 5th-gen fighter jet in the lower third
+        // while revealing 60+ units of forward corridor so incoming missiles & hazards are easy to read and dodge.
+        public Vector3 FollowOffset = new(0f, 22f, -24f);
+        public Vector3 LookAheadOffset = new(0f, 0f, 18f);
+        public float BaseFov = 52f;
+        public float BoostFov = 62f;
 
         private Camera _cam;
         private float _shakeTimer;

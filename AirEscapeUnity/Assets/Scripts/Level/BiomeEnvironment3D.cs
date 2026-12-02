@@ -37,7 +37,7 @@ namespace AirEscape.Level
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = skyCol;
-            RenderSettings.fogDensity = 0.0085f;
+            RenderSettings.fogDensity = 0.0040f;
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = skyCol * 1.15f;
             RenderSettings.ambientEquatorColor = skyCol * 0.75f;
