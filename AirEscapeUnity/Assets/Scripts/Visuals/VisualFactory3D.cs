@@ -9,32 +9,45 @@ namespace AirEscape.Visuals
     /// </summary>
     public static class VisualFactory3D
     {
-        private static Shader _urpLit;
-        private static Shader _urpUnlit;
+        private static Material _litTemplate;
+        private static Material _unlitTemplate;
 
-        private static Shader UrpLit
+        private static Material GetLitTemplate()
         {
-            get
+            if (_litTemplate == null)
+                _litTemplate = Resources.Load<Material>("Materials/UrpLitTemplate");
+            if (_litTemplate == null)
             {
-                if (_urpLit == null)
-                    _urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                return _urpLit;
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                if (shader != null) _litTemplate = new Material(shader);
             }
+            if (_litTemplate == null)
+            {
+                // Guaranteed fallback: grab default primitive material from URP
+                var tmp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                _litTemplate = new Material(tmp.GetComponent<Renderer>().sharedMaterial);
+                Object.Destroy(tmp);
+            }
+            return _litTemplate;
         }
 
-        private static Shader UrpUnlit
+        private static Material GetUnlitTemplate()
         {
-            get
+            if (_unlitTemplate == null)
+                _unlitTemplate = Resources.Load<Material>("Materials/UrpUnlitTemplate");
+            if (_unlitTemplate == null)
             {
-                if (_urpUnlit == null)
-                    _urpUnlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
-                return _urpUnlit;
+                var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+                if (shader != null) _unlitTemplate = new Material(shader);
             }
+            if (_unlitTemplate == null)
+                return GetLitTemplate();
+            return _unlitTemplate;
         }
 
         public static Material CreateLitMaterial(Color color, float metallic = 0.25f, float smoothness = 0.65f, Color? emission = null, float emissionIntensity = 1.5f)
         {
-            var mat = new Material(UrpLit);
+            var mat = new Material(GetLitTemplate());
             mat.SetColor("_BaseColor", color);
             mat.color = color;
             mat.SetFloat("_Metallic", metallic);
@@ -49,7 +62,7 @@ namespace AirEscape.Visuals
 
         public static Material CreateTransparentMaterial(Color color, float alpha, Color? emission = null, float emissionIntensity = 1.2f)
         {
-            var mat = new Material(UrpLit);
+            var mat = new Material(GetLitTemplate());
             Color c = new Color(color.r, color.g, color.b, alpha);
             mat.SetColor("_BaseColor", c);
             mat.color = c;
@@ -70,7 +83,7 @@ namespace AirEscape.Visuals
 
         public static Material CreateUnlitEmissive(Color color, float intensity = 2.0f)
         {
-            var mat = new Material(UrpUnlit);
+            var mat = new Material(GetUnlitTemplate());
             Color hdr = color * intensity;
             mat.SetColor("_BaseColor", hdr);
             mat.color = hdr;
