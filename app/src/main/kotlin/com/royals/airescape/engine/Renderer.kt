@@ -242,7 +242,7 @@ object Renderer {
         canvas.drawPath(reusablePath, fillPaint)
     }
 
-    // ---- Button ----
+    // ---- Button (delegates to unified 3D Arcade button system) ----
 
     fun drawButton(
         canvas: Canvas,
@@ -251,18 +251,8 @@ object Renderer {
         color: Long,
         textColor: Long
     ) {
-        fillPaint.color = color.toInt()
-        fillPaint.style = Paint.Style.FILL
-        canvas.drawRoundRect(rect, 16f, 16f, fillPaint)
-
-        val textSize = (rect.height() * 0.45f).coerceAtMost(64f)
-        textPaint.textSize = textSize
-        textPaint.color = textColor.toInt()
-        textPaint.textAlign = Paint.Align.CENTER
-
-        // Vertically centre the text inside the rect
-        val textY = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-        canvas.drawText(text, rect.centerX(), textY, textPaint)
+        val style = com.royals.airescape.ui.UITheme.styleFromColor(color.toInt(), textColor.toInt())
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, rect, text, style)
     }
 
     // ---- Coin shape ----
@@ -445,36 +435,16 @@ object Renderer {
     }
     private val tmpRect = RectF()
 
-    /** Frosted glass card: vertical gradient, accent border, top highlight and soft drop shadow. */
+    /** Frosted 3D Aviation card: delegates to unified GameUIHelper. */
     fun drawGlassPanel(
         canvas: Canvas,
         rect: RectF,
         accent: Int,
-        radius: Float = 18f,
-        topColor: Int = 0xE61B2A49.toInt(),
-        bottomColor: Int = 0xE60A1226.toInt()
+        radius: Float = 22f,
+        topColor: Int = com.royals.airescape.ui.UITheme.CARD_TOP,
+        bottomColor: Int = com.royals.airescape.ui.UITheme.CARD_BOTTOM
     ) {
-        // soft shadow
-        glowPaint.shader = null
-        glowPaint.color = 0x55000000
-        tmpRect.set(rect.left, rect.top + 4f, rect.right, rect.bottom + 4f)
-        canvas.drawRoundRect(tmpRect, radius, radius, glowPaint)
-
-        glassFill.shader = android.graphics.LinearGradient(
-            0f, rect.top, 0f, rect.bottom, topColor, bottomColor, android.graphics.Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(rect, radius, radius, glassFill)
-        glassFill.shader = null
-
-        // top gloss
-        glassFill.color = 0x22FFFFFF
-        tmpRect.set(rect.left + 3f, rect.top + 3f, rect.right - 3f, rect.top + rect.height() * 0.45f)
-        canvas.drawRoundRect(tmpRect, radius * 0.8f, radius * 0.8f, glassFill)
-
-        glassStroke.strokeWidth = 2.2f
-        glassStroke.color = accent
-        glassStroke.alpha = 200
-        canvas.drawRoundRect(rect, radius, radius, glassStroke)
+        com.royals.airescape.ui.GameUIHelper.drawPremiumCard(canvas, rect, accent, radius, topColor, bottomColor)
     }
 
     /** Rounded progress bar with gradient fill and a bright cap. */
@@ -499,7 +469,7 @@ object Renderer {
         glassFill.shader = null
     }
 
-    /** Text with a soft drop shadow, for readable HUD numbers over any theme. */
+    /** Text with arcade outline & drop shadow for crisp readability over any sky. */
     fun drawShadowText(
         canvas: Canvas,
         text: String,
@@ -510,16 +480,14 @@ object Renderer {
         align: Paint.Align = Paint.Align.LEFT,
         alpha: Int = 255
     ) {
-        uiText.textSize = size
-        uiText.textAlign = align
-        uiText.setShadowLayer(size * 0.12f, 0f, size * 0.06f, 0xAA000000.toInt())
-        uiText.color = color
-        uiText.alpha = alpha
-        canvas.drawText(text, x, y, uiText)
-        uiText.clearShadowLayer()
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, text, x, y, size, color,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK, align,
+            useDisplayFont = size >= 34f, alpha = alpha
+        )
     }
 
-    /** Glossy pill button with gradient, shine and bottom edge for a tactile feel. */
+    /** Glossy 3D tactile pill button powered by GameUIHelper. */
     fun drawGlossyButton(
         canvas: Canvas,
         rect: RectF,
@@ -527,43 +495,25 @@ object Renderer {
         color: Int,
         textColor: Int
     ) {
-        val r = rect.height() / 2f
-        val dark = android.graphics.Color.rgb(
-            (android.graphics.Color.red(color) * 0.62f).toInt(),
-            (android.graphics.Color.green(color) * 0.62f).toInt(),
-            (android.graphics.Color.blue(color) * 0.62f).toInt()
+        val style = com.royals.airescape.ui.UITheme.styleFromColor(color, textColor)
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(
+            canvas, rect, text, style,
+            cornerRadius = (rect.height() * 0.32f).coerceIn(14f, 34f)
         )
-        // bottom edge (3D press look)
-        glassFill.shader = null
-        glassFill.color = dark
-        tmpRect.set(rect.left, rect.top + 5f, rect.right, rect.bottom + 5f)
-        canvas.drawRoundRect(tmpRect, r, r, glassFill)
+    }
 
-        val light = android.graphics.Color.rgb(
-            (android.graphics.Color.red(color) + 50).coerceAtMost(255),
-            (android.graphics.Color.green(color) + 50).coerceAtMost(255),
-            (android.graphics.Color.blue(color) + 50).coerceAtMost(255)
-        )
-        glassFill.shader = android.graphics.LinearGradient(
-            0f, rect.top, 0f, rect.bottom, light, color, android.graphics.Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(rect, r, r, glassFill)
-        glassFill.shader = null
-
-        glassFill.color = 0x38FFFFFF
-        tmpRect.set(rect.left + r * 0.5f, rect.top + 3f, rect.right - r * 0.5f, rect.top + rect.height() * 0.45f)
-        canvas.drawRoundRect(tmpRect, r * 0.6f, r * 0.6f, glassFill)
-
-        uiText.textSize = (rect.height() * 0.42f).coerceAtMost(60f)
-        uiText.textAlign = Paint.Align.CENTER
-        uiText.color = textColor
-        uiText.alpha = 255
-        // shrink to fit
-        val maxW = rect.width() * 0.92f
-        val tw = uiText.measureText(text)
-        if (tw > maxW) uiText.textSize = uiText.textSize * maxW / tw
-        val ty = rect.centerY() - (uiText.descent() + uiText.ascent()) / 2f
-        canvas.drawText(text, rect.centerX(), ty, uiText)
+    /**
+     * Draws a rich 3-stop LinearGradient atmospheric sky (deep top -> vibrant mid -> bright horizon),
+     * radial horizon glow, twinkling stars, and multi-layer parallax clouds.
+     */
+    fun drawAtmosphericSky(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        theme: com.royals.airescape.data.ThemeConfig,
+        animTime: Float
+    ) {
+        com.royals.airescape.ui.GameUIHelper.drawAtmosphericSky(canvas, width, height, theme, animTime)
     }
 
     /**

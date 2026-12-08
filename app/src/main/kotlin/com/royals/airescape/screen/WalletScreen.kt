@@ -148,8 +148,10 @@ class WalletScreen(private val surfaceView: GameSurfaceView) : Screen {
     override fun render(canvas: Canvas) {
         if (!layoutDone) return
 
-        // Dark background
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
+        // Atmospheric sky background
+        val bgTheme = com.royals.airescape.data.ThemeConfig.THEMES.firstOrNull { it.id == GameData.selectedTheme }
+            ?: com.royals.airescape.data.ThemeConfig.THEMES[0]
+        com.royals.airescape.ui.GameUIHelper.drawAtmosphericSky(canvas, screenWidth, screenHeight, bgTheme, 0f)
 
         val padding = screenWidth * 0.05f
         val cx = screenWidth / 2f
@@ -157,134 +159,96 @@ class WalletScreen(private val surfaceView: GameSurfaceView) : Screen {
         val safeBottom = GameSurfaceView.safeInsetBottom + GameSurfaceView.bannerHeight
         val usableH = (screenHeight - safeTop - safeBottom).coerceAtLeast(screenHeight * 0.70f)
 
-        // 1. Top bar: Back Button & Title
-        Renderer.drawButton(
-            canvas, backButtonRect, "< MENU",
-            color = 0xFF78909C, textColor = 0xFFFFFFFF
+        // 1. Top bar: 3D Back Button & Outlined Title
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, backButtonRect, "< MENU", com.royals.airescape.ui.UITheme.BTN_SLATE)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "EARNING WALLET", cx, backButtonRect.centerY() + screenWidth * 0.022f,
+            (screenWidth * 0.062f).coerceIn(34f, 60f),
+            com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK
         )
 
-        titlePaint.textSize = screenWidth * 0.065f
-        titlePaint.color = 0xFFFFFFFF.toInt()
-        canvas.drawText("EARNING WALLET", cx, backButtonRect.centerY() + titlePaint.textSize * 0.35f, titlePaint)
-
         // Player ID & Supabase Cloud Status
-        textPaint.color = 0xFF80D8FF.toInt()
-        textPaint.textSize = screenWidth * 0.026f
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.isFakeBoldText = false
-        val syncStatus = if (com.royals.airescape.data.SupabaseClient.isSyncing) "☁️ Syncing..." else "☁️ Supabase Cloud"
-        canvas.drawText("ID: ${GameData.playerId}  •  $syncStatus", cx, backButtonRect.bottom + usableH * 0.022f, textPaint)
+        val syncStatus = if (com.royals.airescape.data.SupabaseClient.isSyncing) "\u2601 Syncing..." else "\u2601 Supabase Cloud"
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "ID: ${GameData.playerId}  \u2022  $syncStatus", cx, backButtonRect.bottom + usableH * 0.024f,
+            (screenWidth * 0.027f).coerceIn(16f, 28f), com.royals.airescape.ui.UITheme.CYAN,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK, useDisplayFont = false, outlineWidth = 3f
+        )
 
-        // 2. Balance Card (top section)
+        // 2. Balance Card (3D Aviation Gold Card)
         val balanceCardTop = backButtonRect.bottom + usableH * 0.045f
         val balanceCardH = usableH * 0.21f
         val balanceRect = RectF(padding, balanceCardTop, screenWidth - padding, balanceCardTop + balanceCardH)
+        com.royals.airescape.ui.GameUIHelper.drawPremiumCard(canvas, balanceRect, com.royals.airescape.ui.UITheme.GOLD, 26f)
 
-        canvas.drawRoundRect(balanceRect, 20f, 20f, cardBgPaint)
-        canvas.drawRoundRect(balanceRect, 20f, 20f, cardBorderPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "TOTAL COIN BALANCE", cx, balanceCardTop + balanceCardH * 0.22f,
+            (screenWidth * 0.032f).coerceIn(18f, 32f), com.royals.airescape.ui.UITheme.TEXT_MUTED,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK, useDisplayFont = false, outlineWidth = 3f
+        )
 
-        // Card header
-        textPaint.color = 0xFFAAAAAA.toInt()
-        textPaint.textSize = screenWidth * 0.032f
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.isFakeBoldText = false
-        canvas.drawText("TOTAL COIN BALANCE", cx, balanceCardTop + balanceCardH * 0.22f, textPaint)
-
-        // Big Coin Count
-        textPaint.color = Constants.COIN_COLOR.toInt()
-        textPaint.textSize = screenWidth * 0.082f
-        textPaint.isFakeBoldText = true
         val coinStr = "\uD83E\uDE99 ${GameData.totalCoins} COINS"
-        canvas.drawText(coinStr, cx, balanceCardTop + balanceCardH * 0.52f, textPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, coinStr, cx, balanceCardTop + balanceCardH * 0.53f,
+            (screenWidth * 0.082f).coerceIn(42f, 76f), com.royals.airescape.ui.UITheme.GOLD,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK
+        )
 
-        // Cash Value
         val rupeeVal = GameData.totalCoins.toFloat() / Constants.COINS_PER_RUPEE.toFloat()
-        textPaint.color = 0xFF00E676.toInt()
-        textPaint.textSize = screenWidth * 0.046f
         val cashStr = "= \u20B9${String.format(Locale.US, "%.2f", rupeeVal)} INR"
-        canvas.drawText(cashStr, cx, balanceCardTop + balanceCardH * 0.74f, textPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, cashStr, cx, balanceCardTop + balanceCardH * 0.75f,
+            (screenWidth * 0.046f).coerceIn(26f, 44f), com.royals.airescape.ui.UITheme.GREEN,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK
+        )
 
-        // Rate note
-        textPaint.color = 0xFF888888.toInt()
-        textPaint.textSize = screenWidth * 0.025f
-        textPaint.isFakeBoldText = false
-        canvas.drawText(
-            "1 Star = 1 Coin  \u2022  ${Constants.COINS_PER_RUPEE} Coins = \u20B91.00  \u2022  Min Payment: \u20B9${Constants.MIN_WITHDRAW_RUPEES}",
-            cx, balanceCardTop + balanceCardH * 0.90f, textPaint
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "1 Star = 1 Coin  \u2022  ${Constants.COINS_PER_RUPEE} Coins = \u20B91.00  \u2022  Min: \u20B9${Constants.MIN_WITHDRAW_RUPEES}",
+            cx, balanceCardTop + balanceCardH * 0.91f, (screenWidth * 0.025f).coerceIn(15f, 24f),
+            com.royals.airescape.ui.UITheme.TEXT_MUTED, com.royals.airescape.ui.UITheme.OUTLINE_DARK,
+            useDisplayFont = false, outlineWidth = 2.5f
         )
 
         // 3. Section: Payout UPI ID
-        textPaint.color = 0xFFFFFFFF.toInt()
-        textPaint.textSize = screenWidth * 0.034f
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.isFakeBoldText = true
-        canvas.drawText("WITHDRAWAL UPI ID / PAYTM", padding, upiInputRect.top - usableH * 0.012f, textPaint)
-
-        canvas.drawRoundRect(upiInputRect, 14f, 14f, subCardBgPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "WITHDRAWAL UPI ID / PAYTM", padding, upiInputRect.top - usableH * 0.012f,
+            (screenWidth * 0.034f).coerceIn(19f, 32f), com.royals.airescape.ui.UITheme.TEXT_WHITE,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT, useDisplayFont = false, outlineWidth = 3f
+        )
+        com.royals.airescape.ui.GameUIHelper.drawPremiumCard(canvas, upiInputRect, com.royals.airescape.ui.UITheme.CYAN, 18f)
 
         val upiText = if (currentUpiId.isNotBlank()) currentUpiId else "Tap to enter UPI ID (e.g. 9876543210@paytm)"
-        textPaint.color = if (currentUpiId.isNotBlank()) 0xFFFFFFFF.toInt() else 0xFF888888.toInt()
-        textPaint.textSize = screenWidth * 0.036f
-        textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(
-            upiText,
-            upiInputRect.left + screenWidth * 0.035f,
-            upiInputRect.centerY() + textPaint.textSize * 0.35f,
-            textPaint
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, upiText, upiInputRect.left + screenWidth * 0.035f, upiInputRect.centerY() + screenWidth * 0.012f,
+            (screenWidth * 0.034f).coerceIn(18f, 32f),
+            if (currentUpiId.isNotBlank()) com.royals.airescape.ui.UITheme.TEXT_WHITE else com.royals.airescape.ui.UITheme.TEXT_MUTED,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT, useDisplayFont = false, outlineWidth = 3f
+        )
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "EDIT", upiInputRect.right - screenWidth * 0.035f, upiInputRect.centerY() + screenWidth * 0.012f,
+            (screenWidth * 0.032f).coerceIn(18f, 30f), com.royals.airescape.ui.UITheme.CYAN,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.RIGHT, useDisplayFont = false, outlineWidth = 3f
         )
 
-        // Small Edit Tag on right
-        val editTag = "EDIT"
-        textPaint.color = 0xFF40C4FF.toInt()
-        textPaint.textSize = screenWidth * 0.032f
-        textPaint.textAlign = Paint.Align.RIGHT
-        textPaint.isFakeBoldText = true
-        canvas.drawText(
-            editTag,
-            upiInputRect.right - screenWidth * 0.035f,
-            upiInputRect.centerY() + textPaint.textSize * 0.35f,
-            textPaint
+        // 4. Amount Selection Chips (3D Tactile Buttons)
+        val chipsLabelY = amountRects[0].top - screenHeight * 0.012f
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "SELECT WITHDRAWAL AMOUNT", padding, chipsLabelY,
+            (screenWidth * 0.034f).coerceIn(19f, 32f), com.royals.airescape.ui.UITheme.TEXT_WHITE,
+            com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT, useDisplayFont = false, outlineWidth = 3f
         )
-
-        // 4. Amount Selection Chips
-        textPaint.color = 0xFFFFFFFF.toInt()
-        textPaint.textSize = screenWidth * 0.034f
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.isFakeBoldText = true
-        val chipsLabelY = amountRects[0].top - screenHeight * 0.01f
-        canvas.drawText("SELECT WITHDRAWAL AMOUNT", padding, chipsLabelY, textPaint)
 
         for (i in amountOptions.indices) {
             val rect = amountRects[i]
             val isSelected = (i == selectedCoinsIndex)
             val rs = amountOptions[i]
             val coins = rs * Constants.COINS_PER_RUPEE
-
-            if (isSelected) {
-                cardBgPaint.color = 0xFF00E676.toInt()
-                cardBgPaint.alpha = 60
-                cardBorderPaint.color = 0xFF00E676.toInt()
-            } else {
-                cardBgPaint.color = 0xFF16213E.toInt()
-                cardBgPaint.alpha = 255
-                cardBorderPaint.color = 0xFF3E4A61.toInt()
-            }
-
-            canvas.drawRoundRect(rect, 12f, 12f, cardBgPaint)
-            canvas.drawRoundRect(rect, 12f, 12f, cardBorderPaint)
-
-            // Text on chip
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.isFakeBoldText = true
-            textPaint.textSize = screenWidth * 0.033f
-            textPaint.color = if (isSelected) 0xFF00E676.toInt() else 0xFFFFFFFF.toInt()
-            canvas.drawText("\u20B9$rs", rect.centerX(), rect.centerY() - rect.height() * 0.08f, textPaint)
-
-            textPaint.textSize = screenWidth * 0.023f
-            textPaint.color = if (isSelected) 0xFFB9F6CA.toInt() else 0xFFAAAAAA.toInt()
-            textPaint.isFakeBoldText = false
             val coinFmt = java.text.NumberFormat.getIntegerInstance(Locale.US).format(coins)
-            canvas.drawText("${coinFmt}\uD83E\uDE99", rect.centerX(), rect.centerY() + rect.height() * 0.32f, textPaint)
+            val chipStyle = if (isSelected) com.royals.airescape.ui.UITheme.BTN_PLAY_GREEN else com.royals.airescape.ui.UITheme.BTN_SLATE
+            com.royals.airescape.ui.GameUIHelper.draw3DButton(
+                canvas, rect, "\u20B9$rs", chipStyle,
+                cornerRadius = 16f, lipHeight = 6f, subtitle = "${coinFmt}\uD83E\uDE99"
+            )
         }
 
         // 5. Withdraw Button

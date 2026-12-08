@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using AirEscape.Data;
 using AirEscape.Entities;
@@ -34,16 +35,35 @@ namespace AirEscape.Engine
         public int StarsCollected { get; private set; }
         public float SurvivalTime { get; private set; }
         public float LevelProgress { get; private set; }
+        public int CurrentWave { get; private set; } = 1;
+        public float WaveProgress { get; private set; }
         public int StarStreak { get; private set; }
         public int MissilesDestroyed { get; private set; }
         public int ShieldsCollected { get; private set; }
         public bool PlayerHitTaken { get; private set; }
         public float ActiveWindForceX { get; private set; }
+        public bool LastRunWasNewBest { get; private set; }
+        public int LastRunCoinsEarned { get; private set; }
         public bool BossAlive => _bosses.Exists(b => b != null && b.IsAlive);
         public BossMissile3D ActiveBoss => _bosses.Find(b => b != null && b.IsAlive);
+        public IReadOnlyList<Missile3D> ActiveMissiles => _missiles;
+        public GameCamera3D CameraRig => _camera;
 
         public System.Action<RunState> OnStateChanged;
         public System.Action<string> OnToastMessage;
+        public System.Action<int, string> OnWaveChanged;
+        public System.Action<Vector3, string, Color> OnFloatingPopup;
+        public System.Action<int, bool> OnScorePopped;
+
+        private const float EndlessWaveDuration = 22f;
+        private const float TakeoffDuration = 0.85f;
+        private int _hitStopId;
+        private Transform _menuShowcaseJet;
+        private Transform _carrierRoot;
+        private float _menuShowcaseTime;
+        private bool _isHangarPreview;
+        private float _takeoffTimer;
+        private int _baitStreak;
 
         private GameCamera3D _camera;
         private BiomeEnvironment3D _environment;
@@ -104,43 +124,120 @@ namespace AirEscape.Engine
 
         public void EnterMenu()
         {
+            _hitStopId++;
+            Time.timeScale = 1f;
             ClearWorld();
             State = RunState.Menu;
+            _isHangarPreview = false;
             var theme = ThemeConfig.GetById(GameData.SelectedTheme);
             _environment.SetupSceneLook(theme, null);
-            if (_camera != null) _camera.SnapTo(Vector3.zero);
+
+            // Live 3D Aircraft Carrier Deck + Hero Fighter Jet on the catapult turntable
+            _carrierRoot = Visuals.VisualFactory3D.BuildCarrierDeckVisual(_worldRoot);
+            BuildShowcaseJet(GameData.SelectedPlane);
+            _menuShowcaseTime = 0f;
+
+            if (_camera != null)
+            {
+                _camera.SetMode(CameraMode.MenuCarrier);
+                _camera.SnapTo(Vector3.zero);
+                _camera.TickMenuCarrier(0.016f, Vector3.zero);
+            }
             OnStateChanged?.Invoke(State);
+        }
+
+        public void EnterHangarPreview()
+        {
+            if (State != RunState.Menu) return;
+            _isHangarPreview = true;
+            SetPreviewPlane(GameData.SelectedPlane);
+            _camera?.SetMode(CameraMode.HangarOrbit);
+        }
+
+        public void ExitHangarPreview()
+        {
+            _isHangarPreview = false;
+            if (State == RunState.Menu)
+            {
+                SetPreviewPlane(GameData.SelectedPlane);
+                _camera?.SetMode(CameraMode.MenuCarrier);
+            }
+        }
+
+        public void SetPreviewPlane(int planeId)
+        {
+            if (State != RunState.Menu) return;
+            BuildShowcaseJet(planeId);
+        }
+
+        public void AddHangarOrbitDelta(float deltaYaw)
+        {
+            _camera?.OrbitDelta(deltaYaw);
+        }
+
+        public void TriggerPlayerBarrelRoll(int dir = 0)
+        {
+            if (State == RunState.Running && Player != null && Player.IsAlive && _takeoffTimer <= 0f)
+                Player.TriggerBarrelRoll(dir);
+        }
+
+        private void BuildShowcaseJet(int planeId)
+        {
+            if (_menuShowcaseJet != null) Destroy(_menuShowcaseJet.gameObject);
+            var showcaseGo = new GameObject("MenuShowcaseJet");
+            showcaseGo.transform.SetParent(_worldRoot, false);
+            Visuals.VisualFactory3D.BuildPlaneVisual(showcaseGo.transform, PlaneConfig.GetById(planeId));
+            showcaseGo.transform.localScale = Vector3.one * 1.15f;
+            showcaseGo.transform.position = new Vector3(0f, 0.05f, 0f);
+            _menuShowcaseJet = showcaseGo.transform;
         }
 
         public void StartGame(bool levelMode, int levelNumber = 1)
         {
+            _hitStopId++;
+            Time.timeScale = 1f;
             ClearWorld();
 
             IsLevelMode = levelMode;
             IsHardMode = GameData.HardMode;
             ActiveLevel = levelMode ? LevelManager.GetLevel(levelNumber) : null;
+            _isHangarPreview = false;
 
             var theme = ThemeConfig.GetById(ActiveLevel != null ? ActiveLevel.ThemeId : GameData.SelectedTheme);
             _environment.SetupSceneLook(theme, ActiveLevel?.Biome);
 
-            // Spawn Player
+            // Carrier deck at start runway for seamless catapult takeoff!
+            _carrierRoot = Visuals.VisualFactory3D.BuildCarrierDeckVisual(_worldRoot);
+
+            // Spawn Player on catapult deck
             var playerGo = new GameObject("Player3D");
             playerGo.transform.SetParent(_worldRoot, false);
             Player = playerGo.AddComponent<PlayerController3D>();
             Player.Initialize(PlaneConfig.GetById(GameData.SelectedPlane));
+            Player.transform.position = new Vector3(0f, 0.05f, 0f);
             Player.OnFireBullet = SpawnPlayerBullet;
             Player.OnShieldRegenerated = () => OnToastMessage?.Invoke("SHIELD REGENERATED!");
+            Player.OnBarrelRoll = pos =>
+            {
+                _vfx?.SpawnRingBurst(pos, Palette.UiAccentCyan, 5.2f, 0.36f, 90f);
+                _camera?.AddTrauma(0.18f, 3.0f);
+                SoundManager3D.Instance?.PlayBarrelRoll();
+            };
 
             // Reset stats
             Score = 0;
             StarsCollected = 0;
             SurvivalTime = 0f;
             LevelProgress = 0f;
+            CurrentWave = 1;
+            WaveProgress = 0f;
             StarStreak = 0;
             MissilesDestroyed = 0;
             ShieldsCollected = 0;
             PlayerHitTaken = false;
             ActiveWindForceX = 0f;
+            LastRunWasNewBest = false;
+            LastRunCoinsEarned = 0;
             _scoreAccum = 0f;
             _hitInvulnTimer = 0f;
             _wallHitCooldown = 0f;
@@ -148,35 +245,82 @@ namespace AirEscape.Engine
             _levelBossSpawned = false;
             _levelBossDefeated = false;
             _missileDestroyStreak = 0;
+            _baitStreak = 0;
+            _takeoffTimer = TakeoffDuration;
 
             _currentMissileInterval = ActiveLevel != null ? ActiveLevel.MissileSpawnInterval : Constants.MissileSpawnInitial;
             if (IsHardMode && ActiveLevel == null) _currentMissileInterval /= Constants.HardModeSpawnMultiplier;
-            _missileSpawnTimer = 1.0f;
-            _starSpawnTimer = 0.5f;
+            _missileSpawnTimer = 1.9f;
+            _starSpawnTimer = 0.6f;
             _powerUpSpawnTimer = 6.0f;
             _bossSpawnTimer = 0f;
             _nextBossTime = Random.Range(Constants.BossSpawnIntervalMin, Constants.BossSpawnIntervalMax);
 
             if (ActiveLevel != null) BuildLevelEntities(ActiveLevel);
 
-            if (_camera != null) _camera.SnapTo(Player.transform.position);
+            if (_camera != null)
+            {
+                _camera.SetMode(CameraMode.TakeoffTransition);
+                _camera.TickTakeoff(0.016f, 0f, Player.transform.position);
+            }
 
             State = RunState.Running;
             OnStateChanged?.Invoke(State);
+            OnWaveChanged?.Invoke(1, ActiveLevel != null ? ActiveLevel.ArchetypeBadge : "CARRIER LAUNCH");
         }
 
         public void TogglePause()
         {
             if (State == RunState.Running)
             {
+                _hitStopId++;
+                Time.timeScale = 1f;
                 State = RunState.Paused;
                 OnStateChanged?.Invoke(State);
             }
             else if (State == RunState.Paused)
             {
+                Time.timeScale = 1f;
                 State = RunState.Running;
                 OnStateChanged?.Invoke(State);
             }
+        }
+
+        private void TriggerHitStop(float duration, float slowScale = 0.06f)
+        {
+            StartCoroutine(HitStopRoutine(duration, slowScale));
+        }
+
+        private IEnumerator HitStopRoutine(float duration, float slowScale)
+        {
+            int myId = ++_hitStopId;
+            Time.timeScale = slowScale;
+            yield return new WaitForSecondsRealtime(duration);
+            if (myId == _hitStopId)
+                Time.timeScale = 1f;
+        }
+
+        private string GetWaveSubtitle(int wave)
+        {
+            if (ActiveLevel != null)
+            {
+                return wave switch
+                {
+                    1 => ActiveLevel.ArchetypeBadge,
+                    2 => "INCOMING SQUADRON!",
+                    _ => ActiveLevel.HasBoss ? "TITAN BOSS WAVE!" : "FINAL APPROACH!"
+                };
+            }
+
+            return wave switch
+            {
+                1 => "SKY PATROL",
+                2 => "INCOMING!",
+                3 => "INTERCEPTORS!",
+                4 => "CLUSTER STORM!",
+                5 => "ACE SQUADRON!",
+                _ => "OVERDRIVE!"
+            };
         }
 
         private void BuildLevelEntities(LevelConfig cfg)
@@ -293,12 +437,66 @@ namespace AirEscape.Engine
 
         private void Update()
         {
-            if (State != RunState.Running || Player == null || !Player.IsAlive) return;
+            if (State == RunState.Menu && _menuShowcaseJet != null)
+            {
+                float mdt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+                _menuShowcaseTime += mdt;
+                Vector3 idlePos = new Vector3(0f, 0.05f + Mathf.Sin(_menuShowcaseTime * 1.9f) * 0.05f, 0f);
+                _menuShowcaseJet.position = idlePos;
+                _menuShowcaseJet.rotation = Quaternion.Euler(-2.5f + Mathf.Sin(_menuShowcaseTime * 1.2f) * 1.2f, 0f, Mathf.Sin(_menuShowcaseTime * 0.9f) * 2.2f);
+                if (_isHangarPreview)
+                    _camera?.TickHangarOrbit(mdt, idlePos);
+                else
+                    _camera?.TickMenuCarrier(mdt, idlePos);
+                _environment?.UpdateScenery(idlePos);
+                _vfx?.Tick(mdt);
+                SoundManager3D.Instance?.UpdateFlightAudio(false, 0f, 0f, false);
+                return;
+            }
+
+            if (State != RunState.Running || Player == null || !Player.IsAlive)
+            {
+                SoundManager3D.Instance?.UpdateFlightAudio(false, 0f, 0f, false);
+                return;
+            }
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
+
+            // Carrier Catapult Takeoff Transition (~0.85s) before combat starts
+            if (_takeoffTimer > 0f)
+            {
+                _takeoffTimer = Mathf.Max(0f, _takeoffTimer - dt);
+                float u = 1f - (_takeoffTimer / TakeoffDuration);
+                float ease = u * u;
+                float prevZ = Player.transform.position.z;
+                float targetZ = ease * 24f;
+                Player.InputDirection = new Vector2(0f, 1f);
+                Player.transform.position = new Vector3(0f, Mathf.Lerp(0.05f, 0f, ease) + Mathf.Sin(u * Mathf.PI) * 0.45f, targetZ);
+                Player.transform.rotation = Quaternion.Euler(Mathf.Lerp(-2f, -9f, Mathf.Sin(u * Mathf.PI)), 0f, 0f);
+                if (prevZ < 14f && targetZ >= 14f)
+                {
+                    _vfx?.SpawnRingBurst(Player.transform.position, Palette.UiAccentCyan, 6.2f, 0.40f, 90f);
+                    _camera?.AddTrauma(0.24f, 4.0f);
+                }
+                _camera?.TickTakeoff(dt, u, Player.transform.position);
+                _environment?.UpdateScenery(Player.transform.position);
+                _vfx?.Tick(dt);
+                SoundManager3D.Instance?.UpdateFlightAudio(true, u * 0.85f, 0f, true);
+
+                if (_takeoffTimer <= 0f)
+                {
+                    _camera?.SetMode(CameraMode.GameplayChase);
+                    OnToastMessage?.Invoke("AIRBORNE! DODGE & BAIT MISSILES!");
+                }
+                return;
+            }
+
             SurvivalTime += dt;
             if (_hitInvulnTimer > 0f) _hitInvulnTimer -= dt;
             if (_wallHitCooldown > 0f) _wallHitCooldown -= dt;
+
+            if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift))
+                TriggerPlayerBarrelRoll(0);
 
             // Combine keyboard (WASD / Arrows) + on-screen touch/joystick input
             Vector2 kb = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
@@ -337,14 +535,27 @@ namespace AirEscape.Engine
                 }
             }
 
-            // Level progress & Boss trigger
+            // Level progress, Waves & Boss trigger
             if (ActiveLevel != null)
             {
                 LevelProgress = Mathf.Clamp01(Player.transform.position.z / ActiveLevel.TargetDistance);
+                int targetWave = LevelProgress >= 0.70f ? 3 : (LevelProgress >= 0.35f ? 2 : 1);
+                WaveProgress = LevelProgress;
+                if (targetWave > CurrentWave)
+                {
+                    CurrentWave = targetWave;
+                    _environment?.SetWaveMood(CurrentWave);
+                    _vfx?.SpawnRingBurst(Player.transform.position, Palette.UiAccentCyan, 6.5f, 0.45f);
+                    _camera?.AddTrauma(0.28f, 2.5f);
+                    SoundManager3D.Instance?.PlayPowerUp();
+                    OnWaveChanged?.Invoke(CurrentWave, GetWaveSubtitle(CurrentWave));
+                }
+
                 if (ActiveLevel.HasBoss && !_levelBossSpawned && LevelProgress >= 0.65f)
                 {
                     _levelBossSpawned = true;
                     SpawnBoss();
+                    _camera?.AddTrauma(0.45f, 3.5f);
                     OnToastMessage?.Invoke("WARNING: TITAN BOSS INCOMING!");
                 }
                 if (_finishLine != null && _finishLine.HasPlayerReached(Player.transform.position))
@@ -355,6 +566,21 @@ namespace AirEscape.Engine
             }
             else
             {
+                // Endless Wave escalation every EndlessWaveDuration seconds
+                int targetWave = 1 + Mathf.FloorToInt(SurvivalTime / EndlessWaveDuration);
+                WaveProgress = (SurvivalTime % EndlessWaveDuration) / EndlessWaveDuration;
+                if (targetWave > CurrentWave)
+                {
+                    CurrentWave = targetWave;
+                    AddScore(50);
+                    _environment?.SetWaveMood(CurrentWave);
+                    _vfx?.SpawnRingBurst(Player.transform.position, Palette.UiAccentCyan, 7.0f, 0.48f);
+                    _camera?.AddTrauma(0.32f, 3.0f);
+                    SoundManager3D.Instance?.PlayPowerUp();
+                    OnWaveChanged?.Invoke(CurrentWave, GetWaveSubtitle(CurrentWave));
+                    OnFloatingPopup?.Invoke(Player.transform.position, $"WAVE {CurrentWave}  +50!", Palette.UiAccentCyan);
+                }
+
                 // Endless Boss timer
                 if (!BossAlive)
                 {
@@ -364,6 +590,7 @@ namespace AirEscape.Engine
                         _bossSpawnTimer = 0f;
                         _nextBossTime = Random.Range(Constants.BossSpawnIntervalMin, Constants.BossSpawnIntervalMax);
                         SpawnBoss();
+                        _camera?.AddTrauma(0.45f, 3.5f);
                         OnToastMessage?.Invoke("TITAN BOSS DETECTED!");
                     }
                 }
@@ -381,20 +608,40 @@ namespace AirEscape.Engine
             TickEntities(dt);
             CheckCollisions();
 
-            if (_camera != null) _camera.Tick(dt, Player.transform.position, Player.SpeedBoostActive);
-            if (_environment != null) _environment.UpdateScenery(Player.transform.position);
+            float minMissileDist = float.MaxValue;
+            Vector3 pPosNow = Player.transform.position;
+            for (int i = 0; i < _missiles.Count; i++)
+            {
+                if (_missiles[i] != null && _missiles[i].IsAlive)
+                {
+                    float md = Vector3.Distance(pPosNow, _missiles[i].transform.position);
+                    if (md < minMissileDist) minMissileDist = md;
+                }
+            }
+            float threatZoom = minMissileDist < 22f ? Mathf.Clamp01((22f - minMissileDist) / 14f) : 0f;
+
+            if (_camera != null) _camera.Tick(dt, pPosNow, Player.SpeedBoostActive || Player.IsRolling, Player.CurrentBank, threatZoom);
+            if (_environment != null) _environment.UpdateScenery(pPosNow);
             if (_vfx != null) _vfx.Tick(dt);
+            SoundManager3D.Instance?.UpdateFlightAudio(
+                true,
+                Mathf.Clamp01((Player.GetSpeed() - 12f) / 14f),
+                Mathf.Abs(Player.CurrentBank) / 45f,
+                Player.SpeedBoostActive || Player.IsRolling);
         }
 
         private void TickSpawners(float dt)
         {
-            // Missiles
-            int maxM = ActiveLevel != null ? ActiveLevel.MaxMissiles : (IsHardMode ? Constants.MaxMissilesHard : Constants.MaxMissilesNormal);
+            // Missiles — smoothly escalate with CurrentWave
+            int waveBonus = Mathf.Max(0, CurrentWave - 1);
+            int baseMax = ActiveLevel != null ? ActiveLevel.MaxMissiles : (IsHardMode ? Constants.MaxMissilesHard : Constants.MaxMissilesNormal);
+            int maxM = baseMax + Mathf.Min(6, waveBonus);
             _missileSpawnTimer -= dt;
             if (_missileSpawnTimer <= 0f)
             {
                 if (_missiles.Count < maxM) SpawnMissile();
                 float minInt = IsHardMode ? Constants.MissileSpawnMin / Constants.HardModeSpawnMultiplier : Constants.MissileSpawnMin;
+                minInt = Mathf.Max(0.55f, minInt - waveBonus * 0.08f);
                 _currentMissileInterval = Mathf.Max(minInt, _currentMissileInterval - Constants.MissileSpawnDecreaseRate);
                 _missileSpawnTimer = _currentMissileInterval;
             }
@@ -500,10 +747,16 @@ namespace AirEscape.Engine
                     s.IsAlive = false;
                     StarsCollected++;
                     StarStreak++;
-                    AddScore(10);
-                    _vfx.SpawnExplosion(s.transform.position, Palette.StarGold, 10, 8f, 0.35f);
+                    int gained = AddScore(10, true);
+                    _vfx.SpawnStarSparkle(s.transform.position, Palette.StarGold);
+                    _camera?.AddTrauma(0.10f);
                     SoundManager3D.Instance?.PlayStar();
-                    if (StarStreak == Constants.StarStreakThreshold) OnToastMessage?.Invoke("STAR STREAK x1.5!");
+                    OnFloatingPopup?.Invoke(s.transform.position, $"+{gained}", Palette.StarGold);
+                    if (StarStreak == Constants.StarStreakThreshold)
+                    {
+                        OnToastMessage?.Invoke("STAR STREAK x1.5!");
+                        OnFloatingPopup?.Invoke(pPos, "STREAK x1.5!", Palette.UiAccentCyan);
+                    }
                 }
             }
 
@@ -515,6 +768,8 @@ namespace AirEscape.Engine
                 {
                     pu.IsAlive = false;
                     ApplyPowerUp(pu.Type);
+                    _vfx.SpawnRingBurst(pu.transform.position, Palette.UiAccentCyan, 4.8f, 0.35f);
+                    _camera?.AddTrauma(0.22f, 2.0f);
                     SoundManager3D.Instance?.PlayPowerUp();
                 }
             }
@@ -564,29 +819,97 @@ namespace AirEscape.Engine
                 }
             }
 
-            // Missiles vs Player + Near Miss
+            // Missile Baiting: Missile-vs-Missile mid-air crashes + Missile-vs-AirMine collisions!
+            for (int i = 0; i < _missiles.Count; i++)
+            {
+                var m1 = _missiles[i];
+                if (m1 == null || !m1.IsAlive || !m1.IsArmed) continue;
+
+                for (int j = i + 1; j < _missiles.Count; j++)
+                {
+                    var m2 = _missiles[j];
+                    if (m2 == null || !m2.IsAlive || !m2.IsArmed) continue;
+                    if (Vector3.Distance(m1.transform.position, m2.transform.position) < m1.Radius + m2.Radius + 0.55f)
+                    {
+                        Vector3 mid = (m1.transform.position + m2.transform.position) * 0.5f;
+                        m1.IsAlive = false;
+                        m2.IsAlive = false;
+                        MissilesDestroyed += 2;
+                        _baitStreak++;
+                        int gained = AddScore(40 + (_baitStreak - 1) * 15, true);
+                        _vfx.SpawnExplosion(mid, Palette.SpeedOrange, 24, 16f, 0.55f);
+                        _camera?.AddTrauma(0.45f, 3.2f);
+                        TriggerHitStop(0.045f, 0.08f);
+                        SoundManager3D.Instance?.PlayExplosion();
+                        SoundManager3D.Instance?.PlayCombo(_baitStreak);
+                        string label = _baitStreak > 1 ? $"BAIT x{_baitStreak}! +{gained}" : $"BAITED! +{gained}";
+                        OnFloatingPopup?.Invoke(mid, label, Palette.UiAccentGold);
+                        break;
+                    }
+                }
+
+                if (!m1.IsAlive) continue;
+                foreach (var mine in _airMines)
+                {
+                    if (!mine.IsAlive) continue;
+                    if (Vector3.Distance(m1.transform.position, mine.transform.position) < m1.Radius + mine.Radius)
+                    {
+                        Vector3 mid = (m1.transform.position + mine.transform.position) * 0.5f;
+                        m1.IsAlive = false;
+                        mine.IsAlive = false;
+                        mine.gameObject.SetActive(false);
+                        MissilesDestroyed++;
+                        _baitStreak++;
+                        int gained = AddScore(30, true);
+                        _vfx.SpawnExplosion(mid, Palette.SpeedOrange, 20, 14f, 0.50f);
+                        _camera?.AddTrauma(0.36f, 2.5f);
+                        SoundManager3D.Instance?.PlayExplosion();
+                        SoundManager3D.Instance?.PlayCombo(_baitStreak);
+                        OnFloatingPopup?.Invoke(mid, $"MINE BAIT! +{gained}", Palette.UiAccentGold);
+                        break;
+                    }
+                }
+            }
+
+            // Missiles vs Player + Barrel Roll Evade + Near Miss
+            bool rollInvuln = Player.IsRollInvulnerable;
             foreach (var m in _missiles)
             {
                 if (!m.IsAlive) continue;
                 float d = Vector3.Distance(pPos, m.transform.position);
                 if (d < pRad + m.Radius)
                 {
+                    if (rollInvuln)
+                    {
+                        if (!m.NearMissTriggered)
+                        {
+                            m.NearMissTriggered = true;
+                            int gained = AddScore(25, true);
+                            SoundManager3D.Instance?.PlayWhoosh();
+                            _vfx?.SpawnRingBurst(pPos, Palette.UiAccentCyan, 3.8f, 0.26f, 90f);
+                            OnFloatingPopup?.Invoke(pPos, $"+{gained} BARREL DODGE!", Palette.UiAccentCyan);
+                        }
+                        continue;
+                    }
                     DestroyMissile(m, false);
                     HandlePlayerHit("MISSILE");
                     if (State != RunState.Running) return;
                 }
-                else if (!m.NearMissTriggered && d < pRad + m.Radius + 1.8f)
+                else if (!m.NearMissTriggered && d < pRad + m.Radius + 2.4f)
                 {
                     m.NearMissTriggered = true;
-                    AddScore(15);
-                    OnToastMessage?.Invoke("NEAR MISS +15");
+                    int gained = AddScore(rollInvuln ? 25 : 15, true);
+                    _camera?.AddTrauma(0.16f);
+                    SoundManager3D.Instance?.PlayWhoosh();
+                    _vfx?.SpawnRingBurst(pPos, Palette.UiAccentCyan, 2.8f, 0.22f);
+                    OnFloatingPopup?.Invoke(pPos, rollInvuln ? $"+{gained} BARREL DODGE!" : $"+{gained} CLOSE CALL!", Palette.UiAccentCyan);
                 }
             }
 
             // Boss vs Player
             foreach (var boss in _bosses)
             {
-                if (boss.IsAlive && Vector3.Distance(pPos, boss.transform.position) < pRad + boss.Radius)
+                if (!rollInvuln && boss.IsAlive && Vector3.Distance(pPos, boss.transform.position) < pRad + boss.Radius)
                 {
                     HandlePlayerHit("TITAN BOSS");
                     if (State != RunState.Running) return;
@@ -596,7 +919,7 @@ namespace AirEscape.Engine
             // Level Hazards vs Player
             foreach (var mine in _airMines)
             {
-                if (mine.IsAlive && Vector3.Distance(pPos, mine.transform.position) < pRad + mine.Radius)
+                if (!rollInvuln && mine.IsAlive && Vector3.Distance(pPos, mine.transform.position) < pRad + mine.Radius)
                 {
                     mine.IsAlive = false;
                     mine.gameObject.SetActive(false);
@@ -605,19 +928,22 @@ namespace AirEscape.Engine
                     if (State != RunState.Running) return;
                 }
             }
-            foreach (var gate in _laserGates)
-                if (gate.CheckCollision(pPos, pRad)) { HandlePlayerHit("LASER GATE"); if (State != RunState.Running) return; }
-            foreach (var rl in _rotatingLasers)
-                if (rl.CheckCollision(pPos, pRad)) { HandlePlayerHit("ROTATING LASER"); if (State != RunState.Running) return; }
-            foreach (var lh in _lightning)
-                if (lh.CheckCollision(pPos, pRad)) { HandlePlayerHit("LIGHTNING"); if (State != RunState.Running) return; }
-            foreach (var ts in _turretShots)
+            if (!rollInvuln)
             {
-                if (ts.IsAlive && Vector3.Distance(pPos, ts.transform.position) < pRad + ts.Radius)
+                foreach (var gate in _laserGates)
+                    if (gate.CheckCollision(pPos, pRad)) { HandlePlayerHit("LASER GATE"); if (State != RunState.Running) return; }
+                foreach (var rl in _rotatingLasers)
+                    if (rl.CheckCollision(pPos, pRad)) { HandlePlayerHit("ROTATING LASER"); if (State != RunState.Running) return; }
+                foreach (var lh in _lightning)
+                    if (lh.CheckCollision(pPos, pRad)) { HandlePlayerHit("LIGHTNING"); if (State != RunState.Running) return; }
+                foreach (var ts in _turretShots)
                 {
-                    ts.IsAlive = false;
-                    HandlePlayerHit("PLASMA TURRET");
-                    if (State != RunState.Running) return;
+                    if (ts.IsAlive && Vector3.Distance(pPos, ts.transform.position) < pRad + ts.Radius)
+                    {
+                        ts.IsAlive = false;
+                        HandlePlayerHit("PLASMA TURRET");
+                        if (State != RunState.Running) return;
+                    }
                 }
             }
         }
@@ -631,8 +957,10 @@ namespace AirEscape.Engine
                 Player.DeactivateShield();
                 _hitInvulnTimer = 0.8f;
                 _vfx.SpawnExplosion(Player.transform.position, Palette.ShieldBlue, 18, 12f, 0.45f);
-                _camera?.TriggerShake(Constants.ShakeIntensity, Constants.ShakeDuration);
+                _camera?.AddTrauma(0.50f, 3.0f);
+                TriggerHitStop(0.055f, 0.08f);
                 SoundManager3D.Instance?.PlayShieldHit();
+                OnFloatingPopup?.Invoke(Player.transform.position, "SHIELD BLOCK!", Palette.ShieldBlue);
                 OnToastMessage?.Invoke("SHIELD ABSORBED HIT!");
                 return;
             }
@@ -641,9 +969,11 @@ namespace AirEscape.Engine
             {
                 Player.ExtraLifeAvailable = false;
                 _hitInvulnTimer = 1.5f;
-                _vfx.SpawnExplosion(Player.transform.position, Palette.StarGold, 20, 14f, 0.5f);
-                _camera?.TriggerShake(Constants.ShakeIntensityStrong, Constants.ShakeDuration);
+                _vfx.SpawnExplosion(Player.transform.position, Palette.StarGold, 22, 14f, 0.5f);
+                _camera?.AddTrauma(0.75f, 4.5f);
+                TriggerHitStop(0.09f, 0.06f);
                 SoundManager3D.Instance?.PlayShieldHit();
+                OnFloatingPopup?.Invoke(Player.transform.position, "PHOENIX REVIVE!", Palette.StarGold);
                 OnToastMessage?.Invoke("PHOENIX EXTRA LIFE!");
                 return;
             }
@@ -652,13 +982,16 @@ namespace AirEscape.Engine
             StarStreak = 0;
             _missileDestroyStreak = 0;
             Player.IsAlive = false;
-            _vfx.SpawnExplosion(Player.transform.position, Palette.MissileRed, 28, 16f, 0.7f);
-            _camera?.TriggerShake(Constants.ShakeIntensityStrong, 0.45f);
+            _vfx.SpawnExplosion(Player.transform.position, Palette.MissileRed, 32, 17f, 0.72f);
+            _camera?.AddTrauma(1.0f, 6.0f);
+            TriggerHitStop(0.11f, 0.05f);
             SoundManager3D.Instance?.PlayGameOver();
 
-            if (!IsLevelMode && Score > GameData.HighScore) GameData.HighScore = Score;
+            LastRunWasNewBest = !IsLevelMode && Score > GameData.HighScore;
+            if (LastRunWasNewBest) GameData.HighScore = Score;
+            LastRunCoinsEarned = StarsCollected * Constants.CoinsPerStar;
             GameData.TotalStars += StarsCollected;
-            GameData.AddCoins(StarsCollected * Constants.CoinsPerStar);
+            GameData.AddCoins(LastRunCoinsEarned);
             GameData.SubmitDailyResult(StarsCollected, Mathf.RoundToInt(SurvivalTime), MissilesDestroyed, ShieldsCollected);
 
             State = RunState.Lost;
@@ -675,11 +1008,13 @@ namespace AirEscape.Engine
             if (!PlayerHitTaken || StarsCollected >= ActiveLevel.TargetStars) starsEarned++;
             starsEarned = Mathf.Clamp(starsEarned, 1, 3);
 
+            LastRunWasNewBest = Score > GameData.GetLevelHighScore(ActiveLevel.LevelNumber);
             GameData.SetLevelStars(ActiveLevel.LevelNumber, starsEarned);
             GameData.SetLevelHighScore(ActiveLevel.LevelNumber, Score);
             GameData.HighestLevelUnlocked = Mathf.Min(LevelManager.TotalLevels, ActiveLevel.LevelNumber + 1);
+            LastRunCoinsEarned = ActiveLevel.RewardCoins + StarsCollected * Constants.CoinsPerStar;
             GameData.TotalStars += StarsCollected;
-            GameData.AddCoins(ActiveLevel.RewardCoins + StarsCollected * Constants.CoinsPerStar);
+            GameData.AddCoins(LastRunCoinsEarned);
             GameData.SubmitDailyResult(StarsCollected, Mathf.RoundToInt(SurvivalTime), MissilesDestroyed, ShieldsCollected);
 
             State = RunState.Won;
@@ -688,33 +1023,37 @@ namespace AirEscape.Engine
 
         private void ApplyPowerUp(PowerUpType type)
         {
+            Vector3 pPos = Player != null ? Player.transform.position : Vector3.zero;
             switch (type)
             {
-                case PowerUpType.Shield: Player.ActivateShield(); ShieldsCollected++; OnToastMessage?.Invoke("SHIELD ACTIVE"); break;
-                case PowerUpType.SpeedBoost: Player.ActivateSpeedBoost(); OnToastMessage?.Invoke("SPEED BOOST!"); break;
-                case PowerUpType.SlowMotion: Player.ActivateSlowMotion(); OnToastMessage?.Invoke("SLOW MOTION!"); break;
-                case PowerUpType.MissileJammer: Player.ActivateMissileJammer(); OnToastMessage?.Invoke("MISSILES JAMMED!"); break;
-                case PowerUpType.DoubleScore: Player.ActivateDoubleScore(); OnToastMessage?.Invoke("2X SCORE!"); break;
-                case PowerUpType.BulletShoot: Player.ActivateBulletShoot(); OnToastMessage?.Invoke("CANNONS ONLINE!"); break;
+                case PowerUpType.Shield: Player.ActivateShield(); ShieldsCollected++; OnFloatingPopup?.Invoke(pPos, "SHIELD ON!", Palette.ShieldBlue); OnToastMessage?.Invoke("SHIELD ACTIVE"); break;
+                case PowerUpType.SpeedBoost: Player.ActivateSpeedBoost(); OnFloatingPopup?.Invoke(pPos, "SPEED BOOST!", Palette.SpeedOrange); OnToastMessage?.Invoke("SPEED BOOST!"); break;
+                case PowerUpType.SlowMotion: Player.ActivateSlowMotion(); OnFloatingPopup?.Invoke(pPos, "SLOW-MO!", Palette.SlowPurple); OnToastMessage?.Invoke("SLOW MOTION!"); break;
+                case PowerUpType.MissileJammer: Player.ActivateMissileJammer(); OnFloatingPopup?.Invoke(pPos, "JAMMER!", Palette.JammerMagenta); OnToastMessage?.Invoke("MISSILES JAMMED!"); break;
+                case PowerUpType.DoubleScore: Player.ActivateDoubleScore(); OnFloatingPopup?.Invoke(pPos, "2X SCORE!", Palette.DoubleGold); OnToastMessage?.Invoke("2X SCORE!"); break;
+                case PowerUpType.BulletShoot: Player.ActivateBulletShoot(); OnFloatingPopup?.Invoke(pPos, "CANNONS!", Palette.GunGreen); OnToastMessage?.Invoke("CANNONS ONLINE!"); break;
             }
         }
 
-        private void AddScore(int basePoints)
+        private int AddScore(int basePoints, bool popHud = false)
         {
             float mult = 1f;
             if (Player.DoubleScoreActive) mult *= 2f;
             if (StarStreak >= Constants.StarStreakThreshold) mult *= Constants.StarStreakMultiplier;
             if (Player.Ability == PlaneAbility.ScoreBonus) mult *= Constants.ScoreBonusMultiplier;
-            Score += Mathf.RoundToInt(basePoints * mult);
+            int gained = Mathf.RoundToInt(basePoints * mult);
+            Score += gained;
+            if (popHud) OnScorePopped?.Invoke(gained, gained >= 20);
+            return gained;
         }
 
         private void SpawnMissile()
         {
             _spawnCount++;
             Vector3 pPos = Player.transform.position;
-            // Spawn in the forward/flank 200-degree arc at 44u distance so players clearly see missiles approaching & have time to dodge!
-            float angle = Random.Range(-100f, 100f) * Mathf.Deg2Rad;
-            Vector3 spawnPos = pPos + new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * 44f;
+            // Spawn well ahead in the forward 110-degree arc (62u) so players clearly see missiles approaching with ample dodge time!
+            float angle = Random.Range(-55f, 55f) * Mathf.Deg2Rad;
+            Vector3 spawnPos = pPos + new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * 62f;
             float toPlayer = Mathf.Atan2(pPos.x - spawnPos.x, pPos.z - spawnPos.z);
 
             MissileType type = MissileType.Homing;
@@ -744,12 +1083,16 @@ namespace AirEscape.Engine
             {
                 MissilesDestroyed++;
                 _missileDestroyStreak++;
-                AddScore(25);
+                int gained = AddScore(25, true);
+                _camera?.AddTrauma(0.28f);
+                OnFloatingPopup?.Invoke(m.transform.position, $"+{gained} KILL!", Palette.SpeedOrange);
                 if (_missileDestroyStreak >= Constants.MissileDestroyStreakForShield)
                 {
                     _missileDestroyStreak = 0;
-                    AddScore(50);
-                    OnToastMessage?.Invoke("COMBO +50!");
+                    int bonus = AddScore(50, true);
+                    _camera?.AddTrauma(0.38f, 2.5f);
+                    OnFloatingPopup?.Invoke(m.transform.position, $"COMBO +{bonus}!", Palette.UiAccentGold);
+                    OnToastMessage?.Invoke($"COMBO +{bonus}!");
                 }
             }
 
@@ -775,17 +1118,31 @@ namespace AirEscape.Engine
             boss.transform.SetParent(_worldRoot, false);
             boss.transform.position = pos;
             boss.Initialize(Mathf.PI);
+            boss.OnFireSalvo += SpawnBossMissile;
             _bosses.Add(boss);
+        }
+
+        private void SpawnBossMissile(Vector3 pos, float heading)
+        {
+            if (State != RunState.Running) return;
+            var m = new GameObject("BossSalvoMissile").AddComponent<Missile3D>();
+            m.transform.SetParent(_worldRoot, false);
+            m.transform.position = pos;
+            m.Initialize(MissileType.Homing, heading, IsHardMode);
+            _missiles.Add(m);
+            SoundManager3D.Instance?.PlayLockBeep();
         }
 
         private void DefeatBoss(BossMissile3D boss)
         {
             boss.IsAlive = false;
             _levelBossDefeated = true;
-            AddScore(Constants.BossScoreReward);
-            _vfx.SpawnExplosion(boss.transform.position, Palette.BossCrimson, 32, 18f, 0.8f);
-            _camera?.TriggerShake(Constants.ShakeIntensityStrong, 0.5f);
+            int gained = AddScore(Constants.BossScoreReward, true);
+            _vfx.SpawnExplosion(boss.transform.position, Palette.BossCrimson, 36, 19f, 0.85f);
+            _camera?.AddTrauma(0.95f, 5.5f);
+            TriggerHitStop(0.11f, 0.06f);
             SoundManager3D.Instance?.PlayExplosion();
+            OnFloatingPopup?.Invoke(boss.transform.position, $"+{gained} TITAN DOWN!", Palette.UiAccentGold);
             OnToastMessage?.Invoke("TITAN BOSS DESTROYED! +200");
 
             if (_finishLine != null && _finishLine.IsLocked)
@@ -858,6 +1215,8 @@ namespace AirEscape.Engine
             _corridor = null;
             _finishLine = null;
             _vfx?.ClearAll();
+            _menuShowcaseJet = null;
+            _carrierRoot = null;
             Player = null;
         }
     }

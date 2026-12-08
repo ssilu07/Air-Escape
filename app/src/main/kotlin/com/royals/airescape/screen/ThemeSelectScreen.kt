@@ -136,20 +136,27 @@ class ThemeSelectScreen(private val surfaceView: GameSurfaceView) : Screen {
     override fun render(canvas: Canvas) {
         if (!layoutDone) return
 
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
+        val activeTheme = themes.firstOrNull { it.id == GameData.selectedTheme } ?: themes[0]
+        com.royals.airescape.ui.GameUIHelper.drawAtmosphericSky(canvas, screenWidth, screenHeight, activeTheme, 0f)
         val padding = screenWidth * 0.04f
 
         // Back button
-        Renderer.drawButton(canvas, backButtonRect, "BACK", color = 0xFF546E7A, textColor = 0xFFFFFFFF)
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, backButtonRect, "BACK", com.royals.airescape.ui.UITheme.BTN_SLATE)
 
-        // Title
-        titlePaint.textSize = screenWidth * 0.06f
-        canvas.drawText("THEMES", screenWidth / 2f, backButtonRect.centerY() + titlePaint.textSize * 0.35f, titlePaint)
+        // Outlined Title
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "SKY THEMES", screenWidth / 2f, backButtonRect.centerY() + screenWidth * 0.022f,
+            (screenWidth * 0.062f).coerceIn(34f, 60f),
+            com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK
+        )
 
-        // Stars HUD (top right)
-        starsHudPaint.textSize = screenWidth * 0.038f
-        val starsText = "\u2605 ${GameData.totalStars}"
-        canvas.drawText(starsText, screenWidth - padding, backButtonRect.centerY() + screenWidth * 0.013f, starsHudPaint)
+        // Stars Pill (top right)
+        val pillW = screenWidth * 0.26f
+        val pillRect = RectF(screenWidth - padding - pillW, backButtonRect.top, screenWidth - padding, backButtonRect.bottom)
+        com.royals.airescape.ui.GameUIHelper.drawCurrencyPill(
+            canvas, pillRect, "\u2605", "${GameData.totalStars}",
+            com.royals.airescape.ui.UITheme.GOLD, com.royals.airescape.ui.UITheme.GOLD_DARK
+        )
 
         val selectedThemeId = GameData.selectedTheme
 
@@ -159,50 +166,54 @@ class ThemeSelectScreen(private val surfaceView: GameSurfaceView) : Screen {
             val isUnlocked = GameData.isThemeUnlocked(theme.id)
             val isSelected = theme.id == selectedThemeId
 
-            // Card background & preview
-            cardBgPaint.color = 0xFF212121.toInt()
-            canvas.drawRoundRect(rect, 14f, 14f, cardBgPaint)
+            // 3D Card background
+            val accent = when {
+                isSelected -> com.royals.airescape.ui.UITheme.GREEN
+                isUnlocked -> com.royals.airescape.ui.UITheme.CYAN
+                else -> 0xFF475569.toInt()
+            }
+            com.royals.airescape.ui.GameUIHelper.drawPremiumCard(canvas, rect, accent, 22f)
 
-            // Sky & Cloud preview area
-            val previewH = rect.height() * 0.5f
-            val previewRect = RectF(rect.left + 4f, rect.top + 4f, rect.right - 4f, rect.top + previewH)
-            skyPreviewPaint.color = theme.skyColor.toInt()
-            canvas.drawRoundRect(previewRect, 10f, 10f, skyPreviewPaint)
+            // Multi-stop Gradient Sky & Cloud preview area
+            val previewH = rect.height() * 0.52f
+            val previewRect = RectF(rect.left + 8f, rect.top + 8f, rect.right - 8f, rect.top + previewH)
+            skyPreviewPaint.shader = android.graphics.LinearGradient(
+                0f, previewRect.top, 0f, previewRect.bottom,
+                intArrayOf(theme.skyTopColor.toInt(), theme.skyMidColor.toInt(), theme.skyBottomColor.toInt()),
+                floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(previewRect, 14f, 14f, skyPreviewPaint)
+            skyPreviewPaint.shader = null
 
             cloudPreviewPaint.color = theme.cloudColor.toInt()
-            cloudPreviewPaint.alpha = theme.cloudAlpha
-            canvas.drawCircle(previewRect.centerX() - 20f, previewRect.centerY(), 18f, cloudPreviewPaint)
+            cloudPreviewPaint.alpha = theme.cloudAlpha + 35
+            canvas.drawCircle(previewRect.centerX() - 22f, previewRect.centerY(), 18f, cloudPreviewPaint)
             canvas.drawCircle(previewRect.centerX() + 10f, previewRect.centerY() - 4f, 24f, cloudPreviewPaint)
             canvas.drawCircle(previewRect.centerX() + 30f, previewRect.centerY() + 4f, 16f, cloudPreviewPaint)
 
-            // Border
-            cardBorderPaint.color = when {
-                isSelected -> 0xFF00E676.toInt()
-                isUnlocked -> 0xFF555555.toInt()
-                else -> 0xFF333333.toInt()
-            }
-            canvas.drawRoundRect(rect, 14f, 14f, cardBorderPaint)
+            // Outlined Name
+            com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+                canvas, theme.name, rect.centerX(), rect.top + rect.height() * 0.70f,
+                (rect.height() * 0.125f).coerceIn(24f, 40f),
+                com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK
+            )
 
-            // Name
-            namePaint.textSize = rect.height() * 0.12f
-            canvas.drawText(theme.name, rect.centerX(), rect.top + rect.height() * 0.68f, namePaint)
-
-            // Status / Cost
-            detailPaint.textSize = rect.height() * 0.09f
+            // Status / Cost Badge
+            val statusY = rect.top + rect.height() * 0.89f
+            val statusSize = (rect.height() * 0.10f).coerceIn(20f, 32f)
             when {
-                isSelected -> {
-                    selectedPaint.textSize = rect.height() * 0.10f
-                    canvas.drawText("EQUIPPED", rect.centerX(), rect.top + rect.height() * 0.88f, selectedPaint)
-                }
-                isUnlocked -> {
-                    canvas.drawText("TAP TO SELECT", rect.centerX(), rect.top + rect.height() * 0.88f, detailPaint)
-                }
-                else -> {
-                    // Locked overlay
-                    canvas.drawRoundRect(rect, 14f, 14f, lockedOverlayPaint)
-                    costPaint.textSize = rect.height() * 0.10f
-                    canvas.drawText("\u2605 ${theme.unlockCost}", rect.centerX(), rect.top + rect.height() * 0.88f, costPaint)
-                }
+                isSelected -> com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+                    canvas, "\u2713 EQUIPPED", rect.centerX(), statusY, statusSize,
+                    com.royals.airescape.ui.UITheme.GREEN, com.royals.airescape.ui.UITheme.OUTLINE_DARK, useDisplayFont = false
+                )
+                isUnlocked -> com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+                    canvas, "TAP TO EQUIP", rect.centerX(), statusY, statusSize * 0.88f,
+                    com.royals.airescape.ui.UITheme.CYAN, com.royals.airescape.ui.UITheme.OUTLINE_DARK, useDisplayFont = false
+                )
+                else -> com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+                    canvas, "\u2605 ${theme.unlockCost}", rect.centerX(), statusY, statusSize,
+                    com.royals.airescape.ui.UITheme.GOLD, com.royals.airescape.ui.UITheme.OUTLINE_DARK
+                )
             }
         }
     }

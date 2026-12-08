@@ -19,11 +19,11 @@ namespace AirEscape.Visuals
             if (_jetPanelTex != null) return _jetPanelTex;
             const int sz = 256;
             var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, true);
-            Color baseA = new Color(0.28f, 0.34f, 0.42f);
-            Color baseB = new Color(0.38f, 0.45f, 0.54f);
-            Color seam = new Color(0.10f, 0.14f, 0.20f);
-            Color rivet = new Color(0.75f, 0.80f, 0.86f);
-            Color stripe = new Color(0.06f, 0.72f, 0.50f);
+            // Clean bright aerospace white-silver paneling (matches promo fighter jet hull)
+            Color baseA = new Color(0.84f, 0.88f, 0.93f);
+            Color baseB = new Color(0.94f, 0.96f, 0.99f);
+            Color seam = new Color(0.32f, 0.40f, 0.50f);
+            Color rivet = new Color(1.0f, 1.0f, 1.0f);
 
             for (int y = 0; y < sz; y++)
             {
@@ -31,15 +31,12 @@ namespace AirEscape.Visuals
                 {
                     float t = (x + y) / (float)(sz * 2);
                     Color c = Color.Lerp(baseA, baseB, t);
-                    // Splinter camo facet
-                    if ((x + y * 0.6f) < 120 || (x > 150 && y > 130)) c *= 0.85f;
-                    // Panel seams every 32px
+                    // Subtle angular stealth panel tone shift
+                    if ((x + y * 0.6f) < 110 || (x > 160 && y > 140)) c *= 0.92f;
+                    // Crisp panel seams every 32px
                     if (x % 32 == 0 || y % 32 == 0) c = seam;
-                    // Rivets
-                    else if ((x % 32 == 4 || x % 32 == 28) && y % 16 == 4) c = Color.Lerp(c, rivet, 0.35f);
-                    // Squadron stripe
-                    if (y >= 118 && y <= 134) c = stripe;
-                    else if (y == 116 || y == 136) c = Color.white;
+                    // Micro rivets
+                    else if ((x % 32 == 4 || x % 32 == 28) && y % 16 == 4) c = Color.Lerp(c, rivet, 0.45f);
 
                     tex.SetPixel(x, y, c);
                 }
@@ -47,6 +44,66 @@ namespace AirEscape.Visuals
             tex.Apply();
             tex.wrapMode = TextureWrapMode.Repeat;
             _jetPanelTex = tex;
+            return tex;
+        }
+
+        private static Texture2D _oceanTex;
+        public static Texture2D GetOceanTexture()
+        {
+            if (_oceanTex != null) return _oceanTex;
+            const int sz = 256;
+            var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, true);
+            Color deep = new Color(0.03f, 0.36f, 0.56f);
+            Color mid = new Color(0.06f, 0.56f, 0.72f);
+            Color crest = new Color(0.38f, 0.86f, 0.95f);
+
+            for (int y = 0; y < sz; y++)
+            {
+                for (int x = 0; x < sz; x++)
+                {
+                    float u = x / (float)sz;
+                    float v = y / (float)sz;
+                    float w1 = Mathf.Sin(u * Mathf.PI * 6f + Mathf.Sin(v * Mathf.PI * 4f) * 0.8f);
+                    float w2 = Mathf.Sin(v * Mathf.PI * 10f - u * Mathf.PI * 4f);
+                    float wave = Mathf.Clamp01(0.5f + 0.30f * w1 + 0.20f * w2);
+                    Color c = Color.Lerp(deep, mid, wave);
+                    if (wave > 0.78f)
+                    {
+                        float foam = Mathf.SmoothStep(0.78f, 0.96f, wave);
+                        c = Color.Lerp(c, crest, foam * 0.65f);
+                    }
+                    tex.SetPixel(x, y, c);
+                }
+            }
+            tex.Apply();
+            tex.wrapMode = TextureWrapMode.Repeat;
+            _oceanTex = tex;
+            return tex;
+        }
+
+        private static Texture2D _cliffTex;
+        public static Texture2D GetCliffTexture()
+        {
+            if (_cliffTex != null) return _cliffTex;
+            const int sz = 128;
+            var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, true);
+            Color rockDark = new Color(0.20f, 0.24f, 0.28f);
+            Color rockWarm = new Color(0.36f, 0.34f, 0.32f);
+            Color strata = new Color(0.46f, 0.42f, 0.38f);
+            for (int y = 0; y < sz; y++)
+            {
+                for (int x = 0; x < sz; x++)
+                {
+                    float band = 0.5f + 0.5f * Mathf.Sin(y * 0.28f + Mathf.Sin(x * 0.14f) * 1.4f);
+                    float crag = 0.5f + 0.5f * Mathf.Sin(x * 0.35f + y * 0.12f);
+                    Color c = Color.Lerp(rockDark, rockWarm, band);
+                    if (crag > 0.75f) c = Color.Lerp(c, strata, (crag - 0.75f) * 2.2f);
+                    tex.SetPixel(x, y, c);
+                }
+            }
+            tex.Apply();
+            tex.wrapMode = TextureWrapMode.Repeat;
+            _cliffTex = tex;
             return tex;
         }
 
@@ -338,6 +395,157 @@ namespace AirEscape.Visuals
             m.RecalculateBounds();
             MeshCache[key] = m;
             return m;
+        }
+
+        /// <summary>
+        /// Builds a crisp 5-pointed faceted 3D arcade Star mesh facing Z with beveled front & back apexes.
+        /// </summary>
+        public static Mesh BuildStar3D(string key = "Star3D_Faceted", float outerR = 0.85f, float innerR = 0.40f, float depth = 0.28f)
+        {
+            if (MeshCache.TryGetValue(key, out var cached)) return cached;
+
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            Vector3 frontCenter = new Vector3(0f, 0f, depth);
+            Vector3 backCenter = new Vector3(0f, 0f, -depth);
+
+            const int points = 10; // 5 outer + 5 inner
+            for (int i = 0; i < points; i++)
+            {
+                float r = (i % 2 == 0) ? outerR : innerR;
+                float ang = (i * 36f + 90f) * Mathf.Deg2Rad;
+                Vector3 pCurr = new Vector3(Mathf.Cos(ang) * r, Mathf.Sin(ang) * r, 0f);
+
+                float nextR = ((i + 1) % 2 == 0) ? outerR : innerR;
+                float nextAng = (((i + 1) % points) * 36f + 90f) * Mathf.Deg2Rad;
+                Vector3 pNext = new Vector3(Mathf.Cos(nextAng) * nextR, Mathf.Sin(nextAng) * nextR, 0f);
+
+                // Separate triangles per facet for crisp faceted gold reflections
+                int fBase = verts.Count;
+                verts.Add(frontCenter);
+                verts.Add(pNext);
+                verts.Add(pCurr);
+                tris.Add(fBase); tris.Add(fBase + 1); tris.Add(fBase + 2);
+
+                int bBase = verts.Count;
+                verts.Add(backCenter);
+                verts.Add(pCurr);
+                verts.Add(pNext);
+                tris.Add(bBase); tris.Add(bBase + 1); tris.Add(bBase + 2);
+            }
+
+            var m = new Mesh { name = key };
+            m.SetVertices(verts);
+            m.SetTriangles(tris, 0);
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            MeshCache[key] = m;
+            return m;
+        }
+
+        /// <summary>
+        /// Builds a continuous sculpted 3D canyon ridge chunk (sloped craggy rock wall + plateau)
+        /// along Z so flanking canyon walls look organic and seamless rather than floating boxes.
+        /// </summary>
+        public static Mesh BuildCanyonWallChunk(string key, float lengthZ = 80f, float depthX = 48f, float maxHeight = 24f, float sideSign = 1f)
+        {
+            if (MeshCache.TryGetValue(key, out var cached)) return cached;
+
+            const int segZ = 16;
+            const int segX = 5;
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+
+            for (int iz = 0; iz <= segZ; iz++)
+            {
+                float vz = iz / (float)segZ;
+                float z = vz * lengthZ;
+                // Seamless periodic wave along Z so consecutive chunks tile cleanly
+                float wave = Mathf.Sin(vz * Mathf.PI * 2f) * 3.5f + Mathf.Sin(vz * Mathf.PI * 4f) * 1.8f;
+
+                for (int ix = 0; ix <= segX; ix++)
+                {
+                    float ux = ix / (float)segX;
+                    float localX = sideSign * (ux * depthX + wave * (1f - ux * 0.5f));
+                    // Profile: 0 = shoreline base (-22), 1 = stepped crag, 2+ = lush plateau
+                    float hFrac = ix switch
+                    {
+                        0 => 0.0f,
+                        1 => 0.42f + 0.14f * Mathf.Sin(vz * Mathf.PI * 2f),
+                        2 => 0.78f + 0.12f * Mathf.Cos(vz * Mathf.PI * 4f),
+                        3 => 0.96f + 0.08f * Mathf.Sin(vz * Mathf.PI * 2f),
+                        4 => 1.0f,
+                        _ => 0.25f
+                    };
+                    float y = hFrac * maxHeight;
+                    verts.Add(new Vector3(localX, y, z));
+                    uvs.Add(new Vector2(ux * 3f, vz * 4f));
+                }
+            }
+
+            int stride = segX + 1;
+            for (int iz = 0; iz < segZ; iz++)
+            {
+                for (int ix = 0; ix < segX; ix++)
+                {
+                    int a = iz * stride + ix;
+                    int b = a + 1;
+                    int c = (iz + 1) * stride + ix;
+                    int d = c + 1;
+                    if (sideSign > 0f)
+                    {
+                        tris.Add(a); tris.Add(c); tris.Add(b);
+                        tris.Add(b); tris.Add(c); tris.Add(d);
+                    }
+                    else
+                    {
+                        tris.Add(a); tris.Add(b); tris.Add(c);
+                        tris.Add(b); tris.Add(d); tris.Add(c);
+                    }
+                }
+            }
+
+            var m = new Mesh { name = key };
+            m.SetVertices(verts);
+            m.SetUVs(0, uvs);
+            m.SetTriangles(tris, 0);
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            MeshCache[key] = m;
+            return m;
+        }
+
+        public static Texture2D GetSkyGradientTexture(Color topColor, Color midColor, Color horizonColor)
+        {
+            const int w = 64;
+            const int h = 128;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            for (int y = 0; y < h; y++)
+            {
+                float t = y / (float)(h - 1);
+                Color baseSky = t < 0.38f
+                    ? Color.Lerp(horizonColor, midColor, t / 0.38f)
+                    : Color.Lerp(midColor, topColor, (t - 0.38f) / 0.62f);
+
+                for (int x = 0; x < w; x++)
+                {
+                    float nx = (x / (float)(w - 1) - 0.5f) * 2f;
+                    // Soft sunlit atmospheric glow centered above the horizon
+                    float sunDx = nx * 1.4f;
+                    float sunDy = (t - 0.18f) * 2.4f;
+                    float sunDist = Mathf.Sqrt(sunDx * sunDx + sunDy * sunDy);
+                    float sunGlow = Mathf.Exp(-sunDist * 2.6f) * 0.45f;
+                    Color c = Color.Lerp(baseSky, new Color(0.95f, 0.98f, 1.0f), sunGlow);
+                    tex.SetPixel(x, y, c);
+                }
+            }
+            tex.Apply();
+            return tex;
         }
     }
 }

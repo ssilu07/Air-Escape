@@ -42,16 +42,31 @@ namespace AirEscape.Entities
         public float ShieldRegenTimer { get; private set; }
         public bool ExtraLifeAvailable { get; set; }
         public bool IsAlive { get; set; } = true;
+        public float CurrentBank => _currentBank;
+        public bool IsRolling => _rollTimer > 0f;
+        public bool IsRollInvulnerable => _rollTimer > 0.08f;
+        public float RollCooldownFrac => Mathf.Clamp01(_rollCooldown / RollCooldownDuration);
+
+        private const float RollDuration = 0.38f;
+        private const float RollCooldownDuration = 1.10f;
 
         private Transform _visualRoot;
         private GameObject _shieldDome;
-        private TrailRenderer _trail;
+        private TrailRenderer _exhaustL;
+        private TrailRenderer _exhaustR;
+        private TrailRenderer _wingTrailL;
+        private TrailRenderer _wingTrailR;
         private float _currentBank;
         private float _animTimer;
         private float _bulletFireAccum;
+        private float _rollTimer;
+        private float _rollCooldown;
+        private int _rollDir = 1;
+        private float _altitudeY;
 
         public System.Action<Vector3, float> OnFireBullet;
         public System.Action OnShieldRegenerated;
+        public System.Action<Vector3> OnBarrelRoll;
 
         public void Initialize(PlaneConfig config)
         {
@@ -69,6 +84,9 @@ namespace AirEscape.Entities
             BulletShootActive = false; BulletShootTimer = 0f;
             ShieldRegenTimer = 0f;
             ExtraLifeAvailable = (Ability == PlaneAbility.ExtraLife);
+            _rollTimer = 0f;
+            _rollCooldown = 0f;
+            _altitudeY = 0f;
 
             if (_visualRoot != null) Destroy(_visualRoot.gameObject);
             _visualRoot = VisualFactory3D.BuildPlaneVisual(transform, Config);
@@ -87,13 +105,36 @@ namespace AirEscape.Entities
 
         private void BuildTrail()
         {
-            _trail = gameObject.GetComponent<TrailRenderer>();
-            if (_trail == null) _trail = gameObject.AddComponent<TrailRenderer>();
-            _trail.time = 0.35f;
-            _trail.startWidth = 0.25f;
-            _trail.endWidth = 0.02f;
-            _trail.sharedMaterial = VisualFactory3D.CreateUnlitEmissive(Config.ColorPrimary, 1.5f);
-            _trail.Clear();
+            // Twin clean afterburner ribbons emerging from each nozzle (no center blob!)
+            if (_exhaustL == null) _exhaustL = CreateRibbonTrail("ExhaustL", new Vector3(-0.22f, -0.02f, -2.55f), 0.22f, 0.02f, 0.32f, Palette.Hex(0x00C8FF), 2.3f);
+            if (_exhaustR == null) _exhaustR = CreateRibbonTrail("ExhaustR", new Vector3(0.22f, -0.02f, -2.55f), 0.22f, 0.02f, 0.32f, Palette.Hex(0x00C8FF), 2.3f);
+
+            // Delicate curving wingtip vapor ribbons
+            if (_wingTrailL == null) _wingTrailL = CreateRibbonTrail("WingTrailL", new Vector3(-2.30f, 0.02f, -0.90f), 0.08f, 0.01f, 0.52f, Palette.Hex(0xB8F3FF), 1.65f);
+            if (_wingTrailR == null) _wingTrailR = CreateRibbonTrail("WingTrailR", new Vector3(2.30f, 0.02f, -0.90f), 0.08f, 0.01f, 0.52f, Palette.Hex(0xB8F3FF), 1.65f);
+
+            _exhaustL?.Clear();
+            _exhaustR?.Clear();
+            _wingTrailL?.Clear();
+            _wingTrailR?.Clear();
+        }
+
+        private TrailRenderer CreateRibbonTrail(string name, Vector3 localPos, float startW, float endW, float time, Color color, float intensity)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = localPos;
+            var tr = go.AddComponent<TrailRenderer>();
+            tr.time = time;
+            tr.startWidth = startW;
+            tr.endWidth = endW;
+            tr.sharedMaterial = VisualFactory3D.CreateUnlitEmissive(color, intensity);
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(color, 0.35f), new GradientColorKey(color, 1f) },
+                new[] { new GradientAlphaKey(0.85f, 0f), new GradientAlphaKey(0.45f, 0.5f), new GradientAlphaKey(0f, 1f) });
+            tr.colorGradient = grad;
+            return tr;
         }
 
         public float GetSpeed()
@@ -121,6 +162,16 @@ namespace AirEscape.Entities
         public void ActivateDoubleScore() { DoubleScoreActive = true; DoubleScoreTimer = Constants.DoubleScoreDuration; }
         public void ActivateBulletShoot() { BulletShootActive = true; BulletShootTimer = Constants.BulletShootDuration; }
 
+        public bool TriggerBarrelRoll(int dir = 0)
+        {
+            if (!IsAlive || _rollTimer > 0f || _rollCooldown > 0f) return false;
+            _rollDir = dir != 0 ? (dir > 0 ? 1 : -1) : (InputDirection.x < -0.05f ? -1 : 1);
+            _rollTimer = RollDuration;
+            _rollCooldown = RollCooldownDuration;
+            OnBarrelRoll?.Invoke(transform.position);
+            return true;
+        }
+
         public void Tick(float dt)
         {
             if (!IsAlive) return;
@@ -145,30 +196,55 @@ namespace AirEscape.Entities
                 }
             }
 
-            // Steering toward InputDirection (x = +X right, y = +Z forward)
+            // Forward-arc chase steering (keeps jet flying forward along +Z corridor while banking cleanly left/right)
             float angularVel = 0f;
+            const float maxHeadingRad = 72f * Mathf.Deg2Rad;
             if (InputDirection.sqrMagnitude > 0.01f)
             {
-                float targetAngle = Mathf.Atan2(InputDirection.x, InputDirection.y);
+                float targetAngle = Mathf.Clamp(InputDirection.x, -1f, 1f) * maxHeadingRad;
                 float diff = Mathf.DeltaAngle(HeadingAngle * Mathf.Rad2Deg, targetAngle * Mathf.Rad2Deg) * Mathf.Deg2Rad;
                 float maxTurn = Constants.PlayerTurnRate * dt;
                 float delta = Mathf.Clamp(diff, -maxTurn, maxTurn);
-                HeadingAngle += delta;
+                HeadingAngle = Mathf.Clamp(HeadingAngle + delta, -maxHeadingRad, maxHeadingRad);
                 angularVel = delta / Mathf.Max(0.0001f, dt);
             }
+            else
+            {
+                // Smoothly level back toward forward (+Z) when stick/keys released
+                float prev = HeadingAngle;
+                HeadingAngle = Mathf.Lerp(HeadingAngle, 0f, Mathf.Clamp01(dt * 3.2f));
+                angularVel = (HeadingAngle - prev) / Mathf.Max(0.0001f, dt);
+            }
 
-            // Move in XZ plane
-            float speed = GetSpeed();
+            // Move in XZ plane + subtle 3D altitude dive/climb + Barrel Roll evade surge
+            if (_rollCooldown > 0f) _rollCooldown -= dt;
+            float rollSurgeX = 0f;
+            float rollSpinZ = 0f;
+            if (_rollTimer > 0f)
+            {
+                _rollTimer = Mathf.Max(0f, _rollTimer - dt);
+                float u = 1f - (_rollTimer / RollDuration);
+                rollSurgeX = _rollDir * 19f * Mathf.Sin(u * Mathf.PI);
+                rollSpinZ = -_rollDir * u * 360f;
+            }
+
+            float throttleMult = InputDirection.y > 0.2f ? 1.14f : (InputDirection.y < -0.2f ? 0.84f : 1.0f);
+            float speed = GetSpeed() * throttleMult;
             Vector3 forward = new Vector3(Mathf.Sin(HeadingAngle), 0f, Mathf.Cos(HeadingAngle));
             Vector3 pos = transform.position + forward * (speed * dt);
-            pos.x += ExternalWindForceX * dt;
-            pos.y = Mathf.Sin(_animTimer * 3.5f) * 0.12f; // Subtle 3D flight hover
+            pos.x += (ExternalWindForceX + rollSurgeX) * dt;
+            float targetY = InputDirection.y * 1.15f + Mathf.Sin(_animTimer * 3.5f) * 0.16f + (IsRolling ? 0.45f : 0f);
+            _altitudeY = Mathf.Lerp(_altitudeY, targetY, dt * 6f);
+            pos.y = _altitudeY;
             transform.position = pos;
 
-            // 3D Yaw + Bank
-            float targetBank = Mathf.Clamp(-angularVel * 8f, -40f, 40f);
+            // 3D Yaw + dramatic Wing Bank + subtle Pitch (+ 360 Barrel Roll on visual root)
+            float targetBank = Mathf.Clamp(-angularVel * 9f - InputDirection.x * 26f, -45f, 45f);
             _currentBank = Mathf.Lerp(_currentBank, targetBank, dt * 10f);
-            transform.rotation = Quaternion.Euler(0f, HeadingAngle * Mathf.Rad2Deg, _currentBank);
+            float pitch = -4f + InputDirection.y * 6.5f;
+            transform.rotation = Quaternion.Euler(pitch, HeadingAngle * Mathf.Rad2Deg, _currentBank);
+            if (_visualRoot != null)
+                _visualRoot.localRotation = Quaternion.Euler(0f, 0f, rollSpinZ);
 
             // Shield pulse
             if (_shieldDome != null && ShieldActive)

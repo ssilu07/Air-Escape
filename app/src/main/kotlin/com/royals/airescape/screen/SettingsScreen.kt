@@ -150,17 +150,25 @@ class SettingsScreen(private val surfaceView: GameSurfaceView) : Screen {
     override fun render(canvas: Canvas) {
         if (!layoutDone) return
 
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
+        val bgTheme = com.royals.airescape.data.ThemeConfig.THEMES.firstOrNull { it.id == GameData.selectedTheme }
+            ?: com.royals.airescape.data.ThemeConfig.THEMES[0]
+        com.royals.airescape.ui.GameUIHelper.drawAtmosphericSky(canvas, screenWidth, screenHeight, bgTheme, 0f)
 
         val padding = screenWidth * 0.05f
 
-        // Title
-        titlePaint.textSize = screenWidth * 0.07f
-        canvas.drawText("SETTINGS", screenWidth / 2f, screenHeight * 0.09f, titlePaint)
+        // Outlined Title
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "SETTINGS", screenWidth / 2f, screenHeight * 0.095f,
+            (screenWidth * 0.078f).coerceIn(42f, 76f),
+            com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK
+        )
 
         // ── Control Scheme section ───────────────────────────────────
-        sectionPaint.textSize = screenWidth * 0.04f
-        canvas.drawText("CONTROL SCHEME", padding, screenHeight * 0.15f, sectionPaint)
+        val secSize = (screenWidth * 0.040f).coerceIn(22f, 38f)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "CONTROL SCHEME", padding, screenHeight * 0.15f, secSize,
+            com.royals.airescape.ui.UITheme.CYAN, com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT, useDisplayFont = false
+        )
 
         val controlType = GameData.controlType
         drawOption(canvas, joystickRect, "Joystick", controlType == 0)
@@ -168,67 +176,66 @@ class SettingsScreen(private val surfaceView: GameSurfaceView) : Screen {
         drawOption(canvas, buttonsRect, "Buttons", controlType == 2)
 
         // ── Game Mode section ────────────────────────────────────────
-        canvas.drawText("GAME MODE", padding, screenHeight * 0.31f, sectionPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "GAME MODE", padding, screenHeight * 0.31f, secSize,
+            com.royals.airescape.ui.UITheme.CYAN, com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT, useDisplayFont = false
+        )
 
         val hardMode = GameData.hardMode
         drawOption(canvas, normalModeRect, "Normal", !hardMode)
         drawOption(canvas, hardModeRect, "Hard", hardMode)
 
         // ── Sound section ────────────────────────────────────────────
-        canvas.drawText("SOUND", padding, screenHeight * 0.47f, sectionPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "SOUND", padding, screenHeight * 0.47f, secSize,
+            com.royals.airescape.ui.UITheme.CYAN, com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT, useDisplayFont = false
+        )
 
         val soundOn = GameData.soundEnabled
         drawOption(canvas, soundOnRect, "On", soundOn)
         drawOption(canvas, soundOffRect, "Off", !soundOn)
 
-        // ── Description text ─────────────────────────────────────────
-        val descPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF888888.toInt()
-            textAlign = Paint.Align.CENTER
-            textSize = screenWidth * 0.03f
-        }
-
+        val descSize = (screenWidth * 0.030f).coerceIn(18f, 28f)
         val controlDesc = when (controlType) {
             0 -> "Drag the virtual joystick to move"
             1 -> "Touch anywhere to move toward that point"
             2 -> "Use D-pad buttons to move"
             else -> ""
         }
-        canvas.drawText(controlDesc, screenWidth / 2f, screenHeight * 0.18f + screenHeight * 0.05f + screenWidth * 0.04f, descPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, controlDesc, screenWidth / 2f, screenHeight * 0.18f + screenHeight * 0.05f + screenWidth * 0.045f,
+            descSize, com.royals.airescape.ui.UITheme.TEXT_MUTED, com.royals.airescape.ui.UITheme.OUTLINE_DARK,
+            useDisplayFont = false, outlineWidth = 3f
+        )
 
         val modeDesc = if (hardMode) "Faster & more missiles" else "Standard game speed"
-        canvas.drawText(modeDesc, screenWidth / 2f, screenHeight * 0.34f + screenHeight * 0.05f + screenWidth * 0.04f, descPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, modeDesc, screenWidth / 2f, screenHeight * 0.34f + screenHeight * 0.05f + screenWidth * 0.045f,
+            descSize, com.royals.airescape.ui.UITheme.TEXT_MUTED, com.royals.airescape.ui.UITheme.OUTLINE_DARK,
+            useDisplayFont = false, outlineWidth = 3f
+        )
 
         // ── Colorblind Mode section ─────────────────────────────────
-        canvas.drawText("COLORBLIND MODE", padding, screenHeight * 0.63f, sectionPaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "COLORBLIND MODE", padding, screenHeight * 0.63f, secSize,
+            com.royals.airescape.ui.UITheme.CYAN, com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT, useDisplayFont = false
+        )
 
         val cbOn = GameData.colorblindMode
         drawOption(canvas, cbOnRect, "On", cbOn)
         drawOption(canvas, cbOffRect, "Off", !cbOn)
 
         val cbDesc = if (cbOn) "Symbols on missiles for clarity" else "Default missile appearance"
-        canvas.drawText(cbDesc, screenWidth / 2f, screenHeight * 0.66f + screenHeight * 0.05f + screenWidth * 0.04f, descPaint)
-
-        // ── Cloud sync button ───────────────────────────────────────
-        Renderer.drawButton(
-            canvas, cloudSyncRect, "CLOUD BACKUP",
-            color = 0xFF40C4FF,
-            textColor = 0xFFFFFFFF
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, cbDesc, screenWidth / 2f, screenHeight * 0.66f + screenHeight * 0.05f + screenWidth * 0.045f,
+            descSize, com.royals.airescape.ui.UITheme.TEXT_MUTED, com.royals.airescape.ui.UITheme.OUTLINE_DARK,
+            useDisplayFont = false, outlineWidth = 3f
         )
 
-        // ── Privacy Policy button ───────────────────────────────────
-        Renderer.drawButton(
-            canvas, privacyPolicyRect, "PRIVACY POLICY",
-            color = 0xFF37474F,
-            textColor = 0xFFECEFF1
-        )
-
-        // ── Back button ──────────────────────────────────────────────
-        Renderer.drawButton(
-            canvas, backButtonRect, "BACK",
-            color = 0xFF546E7A,
-            textColor = 0xFFFFFFFF
-        )
+        // ── Action Buttons (3D Arcade style) ────────────────────────
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, cloudSyncRect, "CLOUD BACKUP", com.royals.airescape.ui.UITheme.BTN_CYAN)
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, privacyPolicyRect, "PRIVACY POLICY", com.royals.airescape.ui.UITheme.BTN_SLATE)
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, backButtonRect, "BACK", com.royals.airescape.ui.UITheme.BTN_SLATE)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -321,25 +328,7 @@ class SettingsScreen(private val surfaceView: GameSurfaceView) : Screen {
     // ── Option button rendering ──────────────────────────────────────
 
     private fun drawOption(canvas: Canvas, rect: RectF, label: String, selected: Boolean) {
-        // Background
-        if (selected) {
-            optionBgPaint.color = 0xFF00E676.toInt()
-            optionBgPaint.alpha = 60
-        } else {
-            optionBgPaint.color = 0xFF333333.toInt()
-            optionBgPaint.alpha = 200
-        }
-        canvas.drawRoundRect(rect, 12f, 12f, optionBgPaint)
-
-        // Selected border
-        if (selected) {
-            canvas.drawRoundRect(rect, 12f, 12f, selectedBorderPaint)
-        }
-
-        // Label text
-        optionTextPaint.textSize = rect.height() * 0.4f
-        optionTextPaint.color = if (selected) 0xFF00E676.toInt() else 0xFFCCCCCC.toInt()
-        val textY = rect.centerY() - (optionTextPaint.descent() + optionTextPaint.ascent()) / 2f
-        canvas.drawText(label, rect.centerX(), textY, optionTextPaint)
+        val style = if (selected) com.royals.airescape.ui.UITheme.BTN_PLAY_GREEN else com.royals.airescape.ui.UITheme.BTN_SLATE
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, rect, label, style, cornerRadius = 16f, lipHeight = 6f)
     }
 }

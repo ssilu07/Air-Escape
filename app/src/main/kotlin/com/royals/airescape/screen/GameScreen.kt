@@ -94,10 +94,28 @@ class GameScreen(
         cloudPaint.alpha = currentTheme.cloudAlpha
     }
 
-    // ── Dynamic Background Shaders ────────────────────────────────────
+    // ── Dynamic Background Shaders & Environment FX ───────────────────
     private val bgGradientPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastBgHeight = 0f
     private var bgShader: LinearGradient? = null
+    private val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFB3E5FC.toInt()
+        strokeWidth = 2.4f
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeWidth = 1.6f
+        style = Paint.Style.STROKE
+    }
+    private val biomeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val biomeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val biomePath = android.graphics.Path()
+    private var levelBannerTimer: Float = 0f
 
     // ── HUD paints ───────────────────────────────────────────────────
     private val scorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -287,6 +305,10 @@ class GameScreen(
         }
 
         if (paused) return
+
+        if (effectiveLevelConfig != null) {
+            levelBannerTimer += dt
+        }
 
         val dir = inputManager.getDirection()
         entityManager.player.inputDirection = dir
@@ -796,15 +818,21 @@ class GameScreen(
     // ── Dynamic Sky & Theme Rendering ──────────────────────────────
 
     private fun renderBackground(canvas: Canvas) {
+        val cfg = effectiveLevelConfig
+
         if (screenHeight != lastBgHeight || bgShader == null) {
             lastBgHeight = screenHeight
-            val colors = when (currentTheme.id) {
-                1 -> intArrayOf(0xFF2A0845.toInt(), 0xFFFF4E50.toInt(), 0xFFF9D423.toInt()) // Sunset
-                2 -> intArrayOf(0xFF030811.toInt(), 0xFF0D1B2A.toInt(), 0xFF1B263B.toInt()) // Night
-                3 -> intArrayOf(0xFF090014.toInt(), 0xFF240046.toInt(), 0xFF3C096C.toInt()) // Cosmic Space
-                4 -> intArrayOf(0xFF00171F.toInt(), 0xFF003459.toInt(), 0xFF007EA7.toInt()) // Ocean
-                5 -> intArrayOf(0xFF880E4F.toInt(), 0xFFE91E63.toInt(), 0xFFF8BBD0.toInt()) // Sakura
-                else -> intArrayOf(0xFF004D40.toInt(), 0xFF00838F.toInt(), 0xFF26C6DA.toInt()) // Teal Sky
+            val colors = if (cfg != null) {
+                cfg.biome.getSkyColors()
+            } else {
+                when (currentTheme.id) {
+                    1 -> intArrayOf(0xFF2A0845.toInt(), 0xFFFF4E50.toInt(), 0xFFF9D423.toInt()) // Sunset
+                    2 -> intArrayOf(0xFF030811.toInt(), 0xFF0D1B2A.toInt(), 0xFF1B263B.toInt()) // Night
+                    3 -> intArrayOf(0xFF090014.toInt(), 0xFF240046.toInt(), 0xFF3C096C.toInt()) // Cosmic Space
+                    4 -> intArrayOf(0xFF00171F.toInt(), 0xFF003459.toInt(), 0xFF007EA7.toInt()) // Ocean
+                    5 -> intArrayOf(0xFF880E4F.toInt(), 0xFFE91E63.toInt(), 0xFFF8BBD0.toInt()) // Sakura
+                    else -> intArrayOf(0xFF004D40.toInt(), 0xFF00838F.toInt(), 0xFF26C6DA.toInt()) // Teal Sky
+                }
             }
             bgShader = LinearGradient(
                 0f, 0f, 0f, screenHeight,
@@ -814,14 +842,234 @@ class GameScreen(
         }
         canvas.drawRect(0f, 0f, screenWidth, screenHeight, bgGradientPaint)
 
-        // Space / Night themes: draw starry background dust
+        if (cfg != null) {
+            // Every single level 1-100 gets its own unique Biome UI background & atmosphere!
+            renderBiomeBackgroundEffect(canvas, cfg.biome)
+            if (cfg.hasStorms || cfg.archetype == com.royals.airescape.level.LevelArchetype.STORM_SURGE) {
+                renderStormRain(canvas)
+            }
+            return
+        }
+
+        // Endless mode theme backdrops
         if (currentTheme.id == 3 || currentTheme.id == 2) {
             renderStarfield(canvas)
         }
-
-        // Sunset theme: distant mountains silhouette
         if (currentTheme.id == 1) {
             renderSunsetMountains(canvas)
+        }
+    }
+
+    private fun renderBiomeBackgroundEffect(canvas: Canvas, biome: com.royals.airescape.level.LevelBiome) {
+        val t = entityManager.survivalTime
+        val cx = screenWidth / 2f
+        val cy = screenHeight / 2f
+
+        when (biome.bgEffect) {
+            com.royals.airescape.level.BiomeBgEffect.COASTAL_CLOUDS -> {
+                renderTacticalGrid(canvas, biome.hudAccentColor)
+            }
+            com.royals.airescape.level.BiomeBgEffect.VOLCANIC_EMBERS -> {
+                // Rising glowing volcanic embers & distant caldera silhouette
+                biomeFillPaint.color = 0x77200404.toInt()
+                biomePath.reset()
+                biomePath.moveTo(0f, screenHeight)
+                biomePath.lineTo(0f, screenHeight * 0.87f)
+                biomePath.lineTo(screenWidth * 0.25f, screenHeight * 0.80f)
+                biomePath.lineTo(screenWidth * 0.48f, screenHeight * 0.86f)
+                biomePath.lineTo(screenWidth * 0.78f, screenHeight * 0.78f)
+                biomePath.lineTo(screenWidth, screenHeight * 0.85f)
+                biomePath.lineTo(screenWidth, screenHeight)
+                biomePath.close()
+                canvas.drawPath(biomePath, biomeFillPaint)
+
+                for (i in 0 until 36) {
+                    val h = ((i + 7) * 73856093L) and 0x7FFFFFFF
+                    val ex = ((h % screenWidth.toInt()).toFloat() + sin(t * 2f + i) * 28f) % screenWidth
+                    val ey = screenHeight - (((h / 53) % screenHeight.toInt()).toFloat() + t * (95f + (i % 4) * 35f)) % screenHeight
+                    val px = if (ex < 0f) ex + screenWidth else ex
+                    biomeFillPaint.color = if (i % 3 == 0) 0xFFFFEA00.toInt() else 0xFFFF6D00.toInt()
+                    biomeFillPaint.alpha = (110 + (i % 5) * 28).coerceIn(80, 230)
+                    canvas.drawCircle(px, ey, 2.2f + (i % 3) * 1.4f, biomeFillPaint)
+                }
+            }
+            com.royals.airescape.level.BiomeBgEffect.NEON_SYNTHWAVE -> {
+                // Cyberpunk synthwave glowing grid + retro horizon sun bars
+                biomeFillPaint.color = 0x33FF2A85.toInt()
+                canvas.drawCircle(cx, screenHeight * 0.24f, screenWidth * 0.22f, biomeFillPaint)
+                biomeStrokePaint.color = 0x55FF2A85.toInt()
+                biomeStrokePaint.strokeWidth = 3f
+                for (i in 0 until 5) {
+                    val y = screenHeight * 0.22f + i * 16f
+                    canvas.drawLine(cx - screenWidth * 0.22f, y, cx + screenWidth * 0.22f, y, biomeStrokePaint)
+                }
+                renderTacticalGrid(canvas, 0xFFFF2A85.toInt())
+            }
+            com.royals.airescape.level.BiomeBgEffect.SONAR_BUBBLES -> {
+                // Deep-sea pulsing sonar rings + rising bioluminescent bubbles
+                biomeStrokePaint.color = 0xFF18FFFF.toInt()
+                biomeStrokePaint.strokeWidth = 2.5f
+                for (i in 0 until 3) {
+                    val phase = ((t * 0.35f + i * 0.33f) % 1f)
+                    val r = phase * screenWidth * 0.65f
+                    biomeStrokePaint.alpha = ((1f - phase) * 85f).toInt().coerceIn(5, 85)
+                    canvas.drawCircle(cx, cy, r, biomeStrokePaint)
+                }
+                biomeStrokePaint.strokeWidth = 2f
+                for (i in 0 until 24) {
+                    val h = ((i + 3) * 19349669L) and 0x7FFFFFFF
+                    val bx = (h % screenWidth.toInt()).toFloat() + sin(t * 1.6f + i) * 18f
+                    val by = screenHeight - (((h / 31) % screenHeight.toInt()).toFloat() + t * (55f + (i % 3) * 20f)) % screenHeight
+                    biomeStrokePaint.alpha = 80
+                    canvas.drawCircle(bx, by, 4f + (i % 4) * 2.5f, biomeStrokePaint)
+                }
+            }
+            com.royals.airescape.level.BiomeBgEffect.RADAR_CITADEL -> {
+                // Military fortress tactical radar rings + rotating radar sweep arm
+                val maxR = screenWidth * 0.44f
+                biomeStrokePaint.color = 0xFFFFD600.toInt()
+                biomeStrokePaint.strokeWidth = 1.8f
+                biomeStrokePaint.alpha = 40
+                for (i in 1..4) {
+                    canvas.drawCircle(cx, cy, maxR * (i / 4f), biomeStrokePaint)
+                }
+                canvas.drawLine(cx - maxR, cy, cx + maxR, cy, biomeStrokePaint)
+                canvas.drawLine(cx, cy - maxR, cx, cy + maxR, biomeStrokePaint)
+                val sweepA = t * 1.1f
+                biomeStrokePaint.strokeWidth = 4f
+                biomeStrokePaint.alpha = 110
+                canvas.drawLine(cx, cy, cx + cos(sweepA) * maxR, cy + sin(sweepA) * maxR, biomeStrokePaint)
+            }
+            com.royals.airescape.level.BiomeBgEffect.VORTEX_SWIRL -> {
+                // Swirling emerald canyon wind rings + speed dust streaks
+                biomeStrokePaint.color = 0xFF69F0AE.toInt()
+                biomeStrokePaint.strokeWidth = 2.5f
+                for (i in 0 until 4) {
+                    val r = screenWidth * (0.15f + i * 0.13f) + sin(t * 2f + i) * 12f
+                    biomeStrokePaint.alpha = 38
+                    canvas.drawCircle(cx, cy, r, biomeStrokePaint)
+                }
+                for (i in 0 until 26) {
+                    val h = ((i + 11) * 2654435761L) and 0x7FFFFFFF
+                    val sx = ((h % screenWidth.toInt()).toFloat() + t * 240f) % screenWidth
+                    val sy = (((h / 71) % screenHeight.toInt()).toFloat() + t * 320f) % screenHeight
+                    biomeStrokePaint.alpha = 70
+                    canvas.drawLine(sx, sy, sx + 38f, sy + 24f, biomeStrokePaint)
+                }
+            }
+            com.royals.airescape.level.BiomeBgEffect.SOLAR_CORONA -> {
+                // Blazing golden solar corona arcs + radiant flare dust
+                val pulse = 0.85f + 0.15f * sin(t * 3f).toFloat()
+                biomeStrokePaint.color = 0xFFFFEA00.toInt()
+                for (i in 1..4) {
+                    biomeStrokePaint.strokeWidth = (5f - i).coerceAtLeast(1.5f)
+                    biomeStrokePaint.alpha = (55 - i * 10).coerceAtLeast(15)
+                    canvas.drawCircle(cx, -screenHeight * 0.08f, screenWidth * (0.28f + i * 0.15f) * pulse, biomeStrokePaint)
+                }
+                for (i in 0 until 28) {
+                    val h = ((i + 5) * 73856093L) and 0x7FFFFFFF
+                    val sx = (h % screenWidth.toInt()).toFloat()
+                    val sy = (((h / 61) % screenHeight.toInt()).toFloat() + t * 140f) % screenHeight
+                    biomeFillPaint.color = 0xFFFFD740.toInt()
+                    biomeFillPaint.alpha = 95
+                    canvas.drawCircle(sx, sy, 2f + (i % 3) * 1.2f, biomeFillPaint)
+                }
+            }
+            com.royals.airescape.level.BiomeBgEffect.ARCTIC_SNOW -> {
+                // Drifting arctic blizzard snowflakes + icy glacier peaks
+                biomeFillPaint.color = 0x55E0F7FA.toInt()
+                biomePath.reset()
+                biomePath.moveTo(0f, screenHeight)
+                biomePath.lineTo(0f, screenHeight * 0.88f)
+                biomePath.lineTo(screenWidth * 0.22f, screenHeight * 0.79f)
+                biomePath.lineTo(screenWidth * 0.45f, screenHeight * 0.87f)
+                biomePath.lineTo(screenWidth * 0.72f, screenHeight * 0.77f)
+                biomePath.lineTo(screenWidth, screenHeight * 0.86f)
+                biomePath.lineTo(screenWidth, screenHeight)
+                biomePath.close()
+                canvas.drawPath(biomePath, biomeFillPaint)
+
+                biomeFillPaint.color = 0xFFFFFFFF.toInt()
+                for (i in 0 until 44) {
+                    val h = ((i + 13) * 73856093L) and 0x7FFFFFFF
+                    val sx = ((h % screenWidth.toInt()).toFloat() + sin(t * 1.8f + i) * 35f + t * 40f) % screenWidth
+                    val sy = (((h / 43) % screenHeight.toInt()).toFloat() + t * (120f + (i % 4) * 35f)) % screenHeight
+                    val px = if (sx < 0f) sx + screenWidth else sx
+                    biomeFillPaint.alpha = (110 + (i % 4) * 35).coerceIn(90, 235)
+                    canvas.drawCircle(px, sy, 2.2f + (i % 3) * 1.4f, biomeFillPaint)
+                }
+            }
+            com.royals.airescape.level.BiomeBgEffect.NEBULA_STARS -> {
+                // Glowing violet/magenta plasma nebula clouds + deep starfield
+                biomeFillPaint.color = 0x2AE040FB.toInt()
+                canvas.drawCircle(screenWidth * 0.25f, screenHeight * 0.30f, screenWidth * 0.38f, biomeFillPaint)
+                biomeFillPaint.color = 0x2600E5FF.toInt()
+                canvas.drawCircle(screenWidth * 0.78f, screenHeight * 0.65f, screenWidth * 0.35f, biomeFillPaint)
+                renderStarfield(canvas)
+            }
+            com.royals.airescape.level.BiomeBgEffect.HEX_FORTRESS -> {
+                // Imperial obsidian & gold hexagonal energy shield grid
+                biomeStrokePaint.color = 0xFFFFC400.toInt()
+                biomeStrokePaint.strokeWidth = 1.6f
+                biomeStrokePaint.alpha = 34
+                val r = 68f
+                val dx = r * 1.5f
+                val dy = r * 1.732f
+                val offY = (-(entityManager.cameraY * 0.25f)) % dy
+                var col = 0
+                var x = -r
+                while (x < screenWidth + r) {
+                    var y = (if (offY < 0f) offY + dy else offY) - dy + (if (col % 2 == 1) dy / 2f else 0f)
+                    while (y < screenHeight + dy) {
+                        biomePath.reset()
+                        for (k in 0 until 6) {
+                            val a = (k * Math.PI / 3.0).toFloat()
+                            val hx = x + cos(a) * (r * 0.92f)
+                            val hy = y + sin(a) * (r * 0.92f)
+                            if (k == 0) biomePath.moveTo(hx, hy) else biomePath.lineTo(hx, hy)
+                        }
+                        biomePath.close()
+                        canvas.drawPath(biomePath, biomeStrokePaint)
+                        y += dy
+                    }
+                    x += dx
+                    col++
+                }
+            }
+        }
+    }
+
+    private fun renderTacticalGrid(canvas: Canvas, accentColor: Int) {
+        gridPaint.color = accentColor
+        gridPaint.alpha = 26
+        val spacing = 130f
+        val offX = (-(entityManager.cameraX * 0.35f)) % spacing
+        val offY = (-(entityManager.cameraY * 0.35f)) % spacing
+        var x = if (offX < 0f) offX + spacing else offX
+        while (x < screenWidth) {
+            canvas.drawLine(x, 0f, x, screenHeight, gridPaint)
+            x += spacing
+        }
+        var y = if (offY < 0f) offY + spacing else offY
+        while (y < screenHeight) {
+            canvas.drawLine(0f, y, screenWidth, y, gridPaint)
+            y += spacing
+        }
+    }
+
+    private fun renderStormRain(canvas: Canvas) {
+        val t = entityManager.survivalTime
+        val windTilt = if (entityManager.activeWindForceX != 0f) {
+            (entityManager.activeWindForceX / 240f) * 28f
+        } else 14f
+        for (i in 0 until 38) {
+            val h = ((i + 1) * 2654435761L) and 0x7FFFFFFF
+            val rx = ((h % screenWidth.toInt()).toFloat() + t * (windTilt * 14f)) % screenWidth
+            val ry = (((h / 97) % screenHeight.toInt()).toFloat() + t * 920f) % screenHeight
+            val px = if (rx < 0f) rx + screenWidth else rx
+            val py = if (ry < 0f) ry + screenHeight else ry
+            rainPaint.alpha = (65 + (i % 4) * 25).coerceIn(50, 155)
+            canvas.drawLine(px, py, px + windTilt, py + 34f, rainPaint)
         }
     }
 
@@ -861,8 +1109,12 @@ class GameScreen(
     // ── Scrolling clouds ─────────────────────────────────────────────
 
     private fun renderClouds(canvas: Canvas) {
-        // Subtle clouds for non-space themes
-        if (currentTheme.id == 3) return
+        // Draw clouds only on COASTAL_CLOUDS levels or Endless non-space themes
+        val cfg = effectiveLevelConfig
+        if (cfg != null && cfg.biome.bgEffect != com.royals.airescape.level.BiomeBgEffect.COASTAL_CLOUDS) {
+            return
+        }
+        if (cfg == null && currentTheme.id == 3) return
 
         val camX = entityManager.cameraX
         val camY = entityManager.cameraY
@@ -911,6 +1163,13 @@ class GameScreen(
         val cardH = big * 2.15f
 
         // ── Level Progress Bar (placed at the very top, strictly ABOVE score & star cards) ──
+        val uiAccent = effectiveLevelConfig?.biome?.hudAccentColor ?: 0xFF00E5FF.toInt()
+        val hudCorner = when (effectiveLevelConfig?.biome?.hudFrameStyle) {
+            com.royals.airescape.level.HudFrameStyle.CYBER_SHARP -> 6f
+            com.royals.airescape.level.HudFrameStyle.TACTICAL_ARMOR -> 11f
+            com.royals.airescape.level.HudFrameStyle.PILL_GLOW -> 30f
+            else -> 20f
+        }
         val progH = small * 1.55f
         var progBottom = safeTop
         if (effectiveLevelConfig != null) {
@@ -921,12 +1180,13 @@ class GameScreen(
             progBottom = progY + progH
 
             val pRect = RectF(progX, progY, progX + progW, progY + progH)
-            Renderer.drawGlassPanel(canvas, pRect, 0xFF00E5FF.toInt(), progH / 2f, 0xEE0B1528.toInt(), 0xEE040814.toInt())
+            val progRadius = if (cfg.biome.hudFrameStyle == com.royals.airescape.level.HudFrameStyle.CYBER_SHARP) 6f else progH / 2f
+            Renderer.drawGlassPanel(canvas, pRect, uiAccent, progRadius, 0xEE0B1528.toInt(), 0xEE040814.toInt())
 
             val fillPillW = (progW - 6f) * entityManager.levelProgress
             if (fillPillW > 0f) {
                 val fRect = RectF(progX + 3f, progY + 3f, progX + 3f + fillPillW, progY + progH - 3f)
-                Renderer.drawProgressPill(canvas, fRect, entityManager.levelProgress, 0xFF00E676.toInt())
+                Renderer.drawProgressPill(canvas, fRect, entityManager.levelProgress, uiAccent)
             }
 
             // Moving Jet icon on track
@@ -936,53 +1196,58 @@ class GameScreen(
             // Finish Carrier flag on the right edge
             Renderer.drawShadowText(canvas, "🏁", progX + progW - 10f, progY + progH * 0.74f, small * 0.75f, 0xFFFFD700.toInt(), Paint.Align.CENTER)
 
-            // Dynamic progress readout: Distance completed / Target distance (percentage) + Remaining distance
+            // Dynamic progress readout with Level Archetype badge
             val curM = (cfg.distanceMeters * entityManager.levelProgress).toInt()
             val remainingM = (cfg.distanceMeters - curM).coerceAtLeast(0)
-            val progPercent = (entityManager.levelProgress * 100).toInt()
-            val progLabel = "LVL ${cfg.levelNumber}: $curM / ${cfg.distanceMeters}m ($progPercent%)  •  ${remainingM}m LEFT"
-            Renderer.drawShadowText(canvas, progLabel, screenWidth / 2f, progY + progH * 0.72f, small * 0.70f, 0xFFFFD700.toInt(), Paint.Align.CENTER)
+            val progLabel = "LVL ${cfg.levelNumber} • ${cfg.archetype.badge} • ${remainingM}m LEFT"
+            Renderer.drawShadowText(canvas, progLabel, screenWidth / 2f, progY + progH * 0.72f, small * 0.68f, 0xFFFFF59D.toInt(), Paint.Align.CENTER)
         }
 
-        // ── Cards vertical position (strictly below progress bar, zero overlap) ──
+        // ── Compact Floating Top Pills (keep 90% of sky clear for dodging!) ──
         val topY = if (effectiveLevelConfig != null) {
-            maxOf(safeTop + pad, progBottom + 8f)
+            maxOf(safeTop + pad * 0.7f, progBottom + 10f)
         } else {
-            safeTop + pad
+            safeTop + pad * 0.7f
         }
+        val pillH = (big * 1.48f).coerceIn(66f, 102f)
 
-        // ── Score card (top-left) ───────────────────────────────────
-        val leftW = screenWidth * 0.42f
-        val leftRect = RectF(pad, topY, pad + leftW, topY + cardH)
-        Renderer.drawGlassPanel(canvas, leftRect, 0xFF00E5FF.toInt())
-        Renderer.drawShadowText(canvas, "SCORE", leftRect.left + 16f, topY + small * 1.25f, small * 0.8f, 0xFF7FDBFF.toInt())
-        Renderer.drawShadowText(canvas, "${entityManager.score}", leftRect.left + 16f, topY + small * 1.25f + big * 0.95f, big, 0xFFFFFFFF.toInt())
-        Renderer.drawShadowText(
-            canvas, "\uD83C\uDFC6 ${GameData.highScore.coerceAtLeast(entityManager.score)}",
-            leftRect.right - 14f, topY + small * 1.25f, small * 0.85f, 0xFFFFD700.toInt(), Paint.Align.RIGHT
+        // Compact round 3D Pause button (top-left) using GameUI
+        val ps = pillH
+        pauseButtonRect.set(pad, topY, pad + ps, topY + ps)
+        com.royals.airescape.ui.GameUI.drawArcadeButton(
+            canvas, pauseButtonRect, "\u23F8",
+            topColor = 0xFF475569.toInt(), bottomColor = 0xFF1E293B.toInt(), lipColor = 0xFF0F172A.toInt(),
+            isPressed = false, cornerRadius = ps / 2f, lipHeight = 6f
         )
 
-        // ── Stars / time card (top-right) ───────────────────────────
-        val rightW = screenWidth * 0.36f
-        val rightRect = RectF(screenWidth - pad - rightW, topY, screenWidth - pad, topY + cardH)
-        Renderer.drawGlassPanel(canvas, rightRect, 0xFFFFD700.toInt())
-        val starPulse = 1f + 0.08f * sin(t * 5f).toFloat()
-        Renderer.drawStar(canvas, Vector2(rightRect.left + 30f, topY + cardH * 0.32f), small * 0.95f * starPulse, 5, Constants.STAR_COLOR)
-        Renderer.drawShadowText(canvas, "${entityManager.starsCollected}", rightRect.left + 30f + small * 1.5f, topY + cardH * 0.32f + small * 0.55f, big * 0.8f, 0xFFFFFFFF.toInt())
-        Renderer.drawShadowText(canvas, "\u23F1 $timeStr", rightRect.left + 18f, topY + cardH * 0.82f, small * 0.95f, 0xFF00E5FF.toInt())
-        Renderer.drawShadowText(canvas, "+${entityManager.starsCollected}\uD83E\uDE99", rightRect.right - 14f, topY + cardH * 0.82f, small * 0.95f, 0xFFFFD700.toInt(), Paint.Align.RIGHT)
+        // Score Pill (center, pops when combo/streak is active!) using GameUI
+        val scoreW = screenWidth * 0.36f
+        val scoreRect = RectF((screenWidth - scoreW) / 2f, topY, (screenWidth + scoreW) / 2f, topY + pillH)
+        val comboPop = if (entityManager.comboActive) 1f + 0.07f * sin(t * 10f).toFloat() else 1f
+        canvas.save()
+        canvas.scale(comboPop, comboPop, scoreRect.centerX(), scoreRect.centerY())
+        com.royals.airescape.ui.GameUI.drawTopPill(
+            canvas, scoreRect,
+            if (entityManager.comboActive) "\uD83D\uDD25" else "\uD83C\uDFC6",
+            "${entityManager.score}",
+            if (entityManager.comboActive) 0xFFFFD700.toInt() else uiAccent
+        )
+        canvas.restore()
 
-        // ── Pause button (round glass) ──────────────────────────────
-        val ps = big * 1.3f
-        val py = topY + cardH + 14f
-        pauseButtonRect.set(pad, py, pad + ps, py + ps)
-        Renderer.drawGlassPanel(canvas, pauseButtonRect, 0xFF00E5FF.toInt(), ps / 2f)
-        pauseIconPaint.color = 0xFFFFFFFF.toInt()
-        val bw = ps * 0.14f
-        val bh = ps * 0.38f
-        val bTop = py + (ps - bh) / 2f
-        canvas.drawRoundRect(RectF(pad + ps * 0.34f - bw / 2f, bTop, pad + ps * 0.34f + bw / 2f, bTop + bh), 3f, 3f, pauseIconPaint)
-        canvas.drawRoundRect(RectF(pad + ps * 0.66f - bw / 2f, bTop, pad + ps * 0.66f + bw / 2f, bTop + bh), 3f, 3f, pauseIconPaint)
+        // Coins / Stars Pill (top-right) using GameUI
+        val rightW = screenWidth * 0.32f
+        val rightRect = RectF(screenWidth - pad - rightW, topY, screenWidth - pad, topY + pillH)
+        com.royals.airescape.ui.GameUI.drawTopPill(
+            canvas, rightRect, "\u2605", "${entityManager.starsCollected}",
+            0xFFFFD700.toInt(), 0xFFB45309.toInt()
+        )
+
+        // Subtle timer tag below score pill
+        com.royals.airescape.ui.GameUI.drawArcadeText(
+            canvas, timeStr, screenWidth / 2f, topY + pillH + small * 1.15f,
+            small * 0.95f, 0xFFE2E8F0.toInt(), com.royals.airescape.ui.GameUI.OUTLINE_DARK,
+            outlineWidth = 3f
+        )
 
         // ── Power-up chips (right column, with timer pills) ─────────
         val warnTime = Constants.POWERUP_WARN_TIME
@@ -1059,6 +1324,52 @@ class GameScreen(
                 val hp = RectF(warnRect.left + 16f, warnRect.bottom - warnH * 0.34f, warnRect.right - 16f, warnRect.bottom - warnH * 0.16f)
                 Renderer.drawProgressPill(canvas, hp, frac, 0xFFFF1744.toInt())
             }
+        }
+
+        // ── Active Crosswind Warning Badge ──────────────────────────
+        if (entityManager.activeWindForceX != 0f) {
+            val pulse = 0.7f + 0.3f * sin(t * 10f).toFloat()
+            val windW = screenWidth * 0.44f
+            val windH = small * 2.1f
+            val windY = screenHeight * 0.23f
+            val windRect = RectF(screenWidth / 2f - windW / 2f, windY - windH / 2f, screenWidth / 2f + windW / 2f, windY + windH / 2f)
+            Renderer.drawGlassPanel(canvas, windRect, 0xFF40C4FF.toInt(), windH / 2f, 0xCC002B40.toInt(), 0xCC00131F.toInt())
+            val windLabel = if (entityManager.activeWindForceX > 0f) "WIND GUST  » »" else "« «  WIND GUST"
+            Renderer.drawShadowText(
+                canvas, windLabel, screenWidth / 2f, windY + small * 0.36f,
+                small * 0.95f, 0xFF80D8FF.toInt(), Paint.Align.CENTER, (pulse * 255).toInt().coerceIn(130, 255)
+            )
+        }
+
+        // ── Level Mission Intro Banner (first 3.2 seconds) ──────────
+        if (effectiveLevelConfig != null && levelBannerTimer < 3.2f) {
+            val cfg = effectiveLevelConfig
+            val fadeIn = (levelBannerTimer / 0.35f).coerceIn(0f, 1f)
+            val fadeOut = if (levelBannerTimer > 2.5f) 1f - ((levelBannerTimer - 2.5f) / 0.7f).coerceIn(0f, 1f) else 1f
+            val alpha = (fadeIn * fadeOut * 255).toInt().coerceIn(0, 255)
+            val slideY = (1f - fadeIn) * -36f
+
+            val bw = screenWidth * 0.84f
+            val bh = big * 2.55f
+            val by = screenHeight * 0.25f + slideY
+            val bannerRect = RectF(screenWidth / 2f - bw / 2f, by, screenWidth / 2f + bw / 2f, by + bh)
+
+            canvas.saveLayerAlpha(bannerRect.left - 12f, bannerRect.top - 12f, bannerRect.right + 12f, bannerRect.bottom + 16f, alpha)
+            Renderer.drawGlassPanel(canvas, bannerRect, uiAccent, hudCorner, 0xEE0C1628.toInt(), 0xEE050A14.toInt())
+            val headerTag = "${cfg.biome.name}  •  ${cfg.archetype.badge}"
+            Renderer.drawShadowText(
+                canvas, headerTag,
+                screenWidth / 2f, bannerRect.top + bh * 0.30f, small * 0.88f, uiAccent, Paint.Align.CENTER
+            )
+            Renderer.drawShadowText(
+                canvas, cfg.title,
+                screenWidth / 2f, bannerRect.top + bh * 0.60f, small * 1.12f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER
+            )
+            Renderer.drawShadowText(
+                canvas, cfg.archetype.tip,
+                screenWidth / 2f, bannerRect.top + bh * 0.86f, small * 0.80f, 0xFFB0BEC5.toInt(), Paint.Align.CENTER
+            )
+            canvas.restore()
         }
 
         // ── Tutorial tooltip (first game only) ──────────────────────

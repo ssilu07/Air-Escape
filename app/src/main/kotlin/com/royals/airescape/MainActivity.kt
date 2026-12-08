@@ -12,6 +12,8 @@ import com.royals.airescape.data.GameData
 import com.royals.airescape.engine.GameSurfaceView
 import com.royals.airescape.engine.PlayGamesManager
 import com.royals.airescape.engine.RatingManager
+import com.royals.airescape.ui.GameUI
+import com.royals.airescape.ui.UITheme
 
 class MainActivity : Activity() {
     private lateinit var gameSurfaceView: GameSurfaceView
@@ -19,6 +21,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GameData.init(this)
+        UITheme.init(this)
+        GameUI.init(this)
 
         // FrameLayout to hold SurfaceView + banner ad overlay
         val rootLayout = FrameLayout(this)

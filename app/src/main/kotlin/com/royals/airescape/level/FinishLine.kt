@@ -11,16 +11,19 @@ import kotlin.math.sin
 
 /**
  * The Finish Line / Aircraft Carrier Landing Deck at the end of the level.
- * Crossing this landing zone triggers Mission Victory!
+ * Crossing this landing zone (when unlocked) triggers Mission Victory!
+ * On Boss levels, the deck stays LOCKED in red until the Titan Boss is destroyed.
  */
 class FinishLine(
     val yPosition: Float,
-    val corridorWidth: Float = 2200f
+    val corridorWidth: Float = 1400f,
+    val centerX: Float = 0f
 ) : Entity(
-    position = Vector2(0f, yPosition),
+    position = Vector2(centerX, yPosition),
     radius = corridorWidth / 2f
 ) {
     private var timer: Float = 0f
+    var isLocked: Boolean = false
 
     private val deckRect = RectF()
     private val deckPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -46,33 +49,41 @@ class FinishLine(
     }
 
     /**
-     * Checks if the player has crossed the finish threshold.
+     * Checks if the player has crossed the finish threshold (only valid when unlocked).
      */
     fun hasPlayerReached(playerPos: Vector2): Boolean {
+        if (isLocked) return false
         return playerPos.y <= (yPosition + 30f)
     }
 
     override fun render(canvas: Canvas) {
         val halfW = corridorWidth / 2f
-        val deckH = 140f
+        val deckH = 145f
         val top = yPosition - deckH / 2f
         val bottom = yPosition + deckH / 2f
-        val left = -halfW
-        val right = halfW
+        val left = centerX - halfW
+        val right = centerX + halfW
 
         deckRect.set(left, top, right, bottom)
 
-        // Carrier Deck Background Gradient
-        val deckShader = LinearGradient(
-            0f, top, 0f, bottom,
-            0xEE1A237E.toInt(), 0xEE0D47A1.toInt(), Shader.TileMode.CLAMP
-        )
+        val deckShader = if (isLocked) {
+            LinearGradient(
+                centerX, top, centerX, bottom,
+                0xEE4A0010.toInt(), 0xEE240008.toInt(), Shader.TileMode.CLAMP
+            )
+        } else {
+            LinearGradient(
+                centerX, top, centerX, bottom,
+                0xEE1A237E.toInt(), 0xEE0D47A1.toInt(), Shader.TileMode.CLAMP
+            )
+        }
         deckPaint.shader = deckShader
         canvas.drawRoundRect(deckRect, 16f, 16f, deckPaint)
         deckPaint.shader = null
 
-        // Glowing Arrival Boundary
+        val accent = if (isLocked) 0xFFFF1744.toInt() else 0xFF00E676.toInt()
         val pulse = 0.7f + 0.3f * sin(timer * 6f).toFloat()
+        linePaint.color = accent
         linePaint.alpha = (pulse * 255).toInt().coerceIn(0, 255)
         canvas.drawLine(left, bottom, right, bottom, linePaint)
         canvas.drawLine(left, top, right, top, linePaint)
@@ -82,18 +93,23 @@ class FinishLine(
         val step = corridorWidth / (beaconCount - 1)
         for (i in 0 until beaconCount) {
             val bx = left + i * step
-            beaconPaint.color = if ((i + (timer * 5f).toInt()) % 2 == 0) 0xFF00E676.toInt() else 0xFF00B0FF.toInt()
+            beaconPaint.color = if ((i + (timer * 5f).toInt()) % 2 == 0) accent else 0xFF00B0FF.toInt()
             canvas.drawCircle(bx, top + 12f, 7f, beaconPaint)
             canvas.drawCircle(bx, bottom - 12f, 7f, beaconPaint)
         }
 
-        // Center Runway Chevrons & Text
-        textPaint.textSize = 38f
+        textPaint.textSize = 36f
         textPaint.color = 0xFFFFFFFF.toInt()
-        canvas.drawText("▼ ▼  CARRIER EXTRACTION DECK  ▼ ▼", 0f, yPosition - 4f, textPaint)
-
-        textPaint.textSize = 24f
-        textPaint.color = 0xFF00E676.toInt()
-        canvas.drawText("MISSION FINISH LINE", 0f, yPosition + 34f, textPaint)
+        if (isLocked) {
+            canvas.drawText("🔒  EXTRACTION DECK LOCKED  🔒", centerX, yPosition - 4f, textPaint)
+            textPaint.textSize = 24f
+            textPaint.color = 0xFFFF5252.toInt()
+            canvas.drawText("DEFEAT THE TITAN BOSS TO UNLOCK", centerX, yPosition + 34f, textPaint)
+        } else {
+            canvas.drawText("▼ ▼  CARRIER EXTRACTION DECK  ▼ ▼", centerX, yPosition - 4f, textPaint)
+            textPaint.textSize = 24f
+            textPaint.color = 0xFF00E676.toInt()
+            canvas.drawText("MISSION FINISH LINE", centerX, yPosition + 34f, textPaint)
+        }
     }
 }

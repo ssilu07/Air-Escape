@@ -39,11 +39,29 @@ namespace AirEscape.Level
 
             if (transform.childCount == 0)
             {
-                var bodyMat = VisualFactory3D.CreateLitMaterial(Palette.Hex(0x263238), 0.7f, 0.6f);
-                var coreMat = VisualFactory3D.CreateUnlitEmissive(Palette.MissileRed, 2.0f);
-                VisualFactory3D.CreatePart(PrimitiveType.Sphere, "Shell", transform, Vector3.zero, Vector3.zero, Vector3.one * 2.0f, bodyMat);
-                var core = VisualFactory3D.CreatePart(PrimitiveType.Cube, "Core", transform, Vector3.zero, new Vector3(45f, 45f, 0f), Vector3.one * 1.65f, coreMat);
-                _coreRenderer = core.GetComponent<Renderer>();
+                var bodyMat = VisualFactory3D.CreateLitMaterial(Palette.Hex(0x263238), 0.82f, 0.65f);
+                var spikeMat = VisualFactory3D.CreateLitMaterial(Palette.Hex(0x475569), 0.85f, 0.7f);
+                var coreMat = VisualFactory3D.CreateUnlitEmissive(Palette.MissileRed, 2.5f);
+
+                VisualFactory3D.CreatePart(PrimitiveType.Sphere, "Shell", transform, Vector3.zero, Vector3.zero, Vector3.one * 2.15f, bodyMat);
+                // Glowing red center sensor eyes front & back
+                var eye = VisualFactory3D.CreatePart(PrimitiveType.Sphere, "Eye", transform, Vector3.zero, Vector3.zero, new Vector3(1.1f, 1.1f, 2.25f), coreMat);
+                _coreRenderer = eye.GetComponent<Renderer>();
+
+                // 10 radial spikes (matching Image 2 spiked mines!)
+                var spikeMesh = ProceduralMeshBuilder.BuildConeZ("Mine_Spike", 0.22f, 0.65f, 8, true);
+                Vector3[] dirs =
+                {
+                    Vector3.up, Vector3.down, Vector3.left, Vector3.right,
+                    new Vector3(1f, 1f, 0f).normalized, new Vector3(-1f, 1f, 0f).normalized,
+                    new Vector3(1f, -1f, 0f).normalized, new Vector3(-1f, -1f, 0f).normalized,
+                    new Vector3(0f, 1f, 1f).normalized, new Vector3(0f, 1f, -1f).normalized
+                };
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    var rot = Quaternion.LookRotation(dirs[i]).eulerAngles;
+                    VisualFactory3D.CreateMeshPart(spikeMesh, $"Spike_{i}", transform, dirs[i] * 1.0f, rot, Vector3.one, spikeMat);
+                }
             }
         }
 
@@ -120,14 +138,30 @@ namespace AirEscape.Level
             IsAlive = true;
             transform.position = new Vector3((xStart + xEnd) * 0.5f, 0f, zPos);
 
-            var pylonMat = VisualFactory3D.CreateLitMaterial(Palette.Hex(0x37474F), 0.7f, 0.5f);
-            var beamMat = VisualFactory3D.CreateUnlitEmissive(beamColor, 2.4f);
-            var guideMat = VisualFactory3D.CreateUnlitEmissive(Palette.PlayerDefault, 2.0f);
+            var pylonMat = VisualFactory3D.CreateLitMaterial(Palette.Hex(0x334155), 0.75f, 0.6f);
+            var hazardMat = VisualFactory3D.CreateLitMaterial(Color.white, 0.35f, 0.65f, null, 0f, ProceduralMeshBuilder.GetHazardStripeTexture());
+            var beamMat = VisualFactory3D.CreateUnlitEmissive(beamColor, 2.8f);
+            var guideMat = VisualFactory3D.CreateUnlitEmissive(Palette.PlayerDefault, 2.2f);
 
-            VisualFactory3D.CreatePart(PrimitiveType.Cylinder, "PylonL", transform,
-                new Vector3(xStart - transform.position.x, 0f, 0f), Vector3.zero, new Vector3(1.2f, 2.5f, 1.2f), pylonMat);
-            VisualFactory3D.CreatePart(PrimitiveType.Cylinder, "PylonR", transform,
-                new Vector3(xEnd - transform.position.x, 0f, 0f), Vector3.zero, new Vector3(1.2f, 2.5f, 1.2f), pylonMat);
+            float lx = xStart - transform.position.x;
+            float rx = xEnd - transform.position.x;
+            float spanW = Mathf.Max(4f, rx - lx);
+
+            // Tall armored pylons + yellow-black hazard blocks + overhead gantry arch (Image 2 style)
+            VisualFactory3D.CreatePart(PrimitiveType.Cube, "PylonL", transform,
+                new Vector3(lx, 1.8f, 0f), Vector3.zero, new Vector3(1.8f, 8.2f, 1.8f), pylonMat);
+            VisualFactory3D.CreatePart(PrimitiveType.Cube, "PylonHazardL", transform,
+                new Vector3(lx, 3.0f, 0f), Vector3.zero, new Vector3(1.96f, 2.2f, 1.96f), hazardMat);
+            VisualFactory3D.CreatePart(PrimitiveType.Cube, "PylonR", transform,
+                new Vector3(rx, 1.8f, 0f), Vector3.zero, new Vector3(1.8f, 8.2f, 1.8f), pylonMat);
+            VisualFactory3D.CreatePart(PrimitiveType.Cube, "PylonHazardR", transform,
+                new Vector3(rx, 3.0f, 0f), Vector3.zero, new Vector3(1.96f, 2.2f, 1.96f), hazardMat);
+            VisualFactory3D.CreatePart(PrimitiveType.Cube, "ArchTop", transform,
+                new Vector3((lx + rx) * 0.5f, 5.9f, 0f), Vector3.zero, new Vector3(spanW + 2.2f, 1.1f, 1.4f), pylonMat);
+            VisualFactory3D.CreatePart(PrimitiveType.Cube, "EmitterL", transform,
+                new Vector3(lx + 0.9f, 0f, 0f), Vector3.zero, new Vector3(0.6f, 1.1f, 1.1f), beamMat);
+            VisualFactory3D.CreatePart(PrimitiveType.Cube, "EmitterR", transform,
+                new Vector3(rx - 0.9f, 0f, 0f), Vector3.zero, new Vector3(0.6f, 1.1f, 1.1f), beamMat);
 
             _leftBeam = VisualFactory3D.CreatePart(PrimitiveType.Cube, "BeamL", transform, Vector3.zero, Vector3.zero, Vector3.one, beamMat);
             _rightBeam = VisualFactory3D.CreatePart(PrimitiveType.Cube, "BeamR", transform, Vector3.zero, Vector3.zero, Vector3.one, beamMat);

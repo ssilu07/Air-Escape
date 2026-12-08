@@ -2,7 +2,6 @@ package com.royals.airescape.level
 
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RectF
 import com.royals.airescape.entity.Entity
 import com.royals.airescape.util.Vector2
 import kotlin.math.atan2
@@ -12,16 +11,28 @@ import kotlin.math.sin
 
 /**
  * Floating aerial magnetic mine.
- * Drifts passively until player enters proximity, then homes in slowly with a pulsing red warning.
+ * Supports two behaviors:
+ * - Standard magnetic mine: drifts gently until player enters proximity, then homes in slowly.
+ * - Orbiting ring mine: orbits cleanly around [orbitCenter] at [orbitRadius] for minefield formations!
  * Explodes violently on contact or when shot.
  */
 class AirMine(
-    startPos: Vector2
+    startPos: Vector2,
+    private val orbitCenter: Vector2? = null,
+    private val orbitRadius: Float = 0f,
+    private val orbitSpeed: Float = 0f,
+    initialOrbitAngle: Float = 0f
 ) : Entity(
-    position = startPos,
+    position = if (orbitCenter != null) {
+        Vector2(
+            orbitCenter.x + cos(initialOrbitAngle) * orbitRadius,
+            orbitCenter.y + sin(initialOrbitAngle) * orbitRadius
+        )
+    } else startPos,
     radius = 26f
 ) {
     private var timer: Float = 0f
+    private var orbitAngle: Float = initialOrbitAngle
     var triggered: Boolean = false
         private set
 
@@ -53,19 +64,27 @@ class AirMine(
         val dy = playerPos.y - position.y
         val dist = hypot(dx, dy)
 
+        if (orbitCenter != null && orbitRadius > 0f) {
+            orbitAngle += orbitSpeed * dt
+            position = Vector2(
+                orbitCenter.x + cos(orbitAngle) * orbitRadius,
+                orbitCenter.y + sin(orbitAngle) * orbitRadius
+            )
+            triggered = dist < 240f
+            return
+        }
+
         // Magnetic trigger radius (260 world units)
         if (dist < 260f) {
             triggered = true
-            // Slowly drift towards player
             val angle = atan2(dy, dx)
-            val driftSpeed = 65f
+            val driftSpeed = 68f
             position = Vector2(
                 position.x + cos(angle) * driftSpeed * dt,
                 position.y + sin(angle) * driftSpeed * dt
             )
         } else {
             triggered = false
-            // Gentle floating bob
             position = Vector2(
                 position.x + cos(timer * 2f) * 12f * dt,
                 position.y + sin(timer * 2f) * 12f * dt

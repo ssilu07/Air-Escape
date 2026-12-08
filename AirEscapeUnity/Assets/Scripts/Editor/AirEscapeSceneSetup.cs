@@ -66,8 +66,9 @@ namespace AirEscape.Editor
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
             PlayerSettings.WebGL.decompressionFallback = true;
             PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
-            PlayerSettings.defaultWebScreenWidth = 540;
-            PlayerSettings.defaultWebScreenHeight = 960;
+            PlayerSettings.WebGL.template = "PROJECT:MobileArcade";
+            PlayerSettings.defaultWebScreenWidth = 450;
+            PlayerSettings.defaultWebScreenHeight = 800;
             PlayerSettings.runInBackground = true;
 
             string outputDir = Path.Combine(Directory.GetCurrentDirectory(), "Builds", "WebGL");

@@ -4,20 +4,21 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
-import com.royals.airescape.ads.AdManager
 import com.royals.airescape.data.Constants
 import com.royals.airescape.data.GameData
 import com.royals.airescape.engine.GameSurfaceView
-import com.royals.airescape.engine.Renderer
 import com.royals.airescape.engine.SoundManager
 import com.royals.airescape.level.LevelConfig
 import com.royals.airescape.level.LevelManager
-import com.royals.airescape.util.Vector2
+import com.royals.airescape.ui.ArcadeButtonState
+import com.royals.airescape.ui.ConfettiSystem
+import com.royals.airescape.ui.GameUIHelper
+import com.royals.airescape.ui.UITheme
 import kotlin.math.sin
 
 /**
- * Celebratory Victory screen displayed when player reaches the Finish Line.
- * Awards 1 to 3 stars based on completion, star collection, and damage taken.
+ * Celebratory Play-Store-grade Victory screen with confetti burst, animated 1-3 star pop,
+ * counting-up score & coins earned, and tactile 3D action buttons.
  */
 class LevelCompleteScreen(
     private val surfaceView: GameSurfaceView,
@@ -31,200 +32,164 @@ class LevelCompleteScreen(
     private var screenWidth = 0f
     private var screenHeight = 0f
     private var animTimer = 0f
+    private var confettiTriggered = false
 
-    // Calculated stars (1, 2, or 3)
     private val starsEarned: Int
+    private val totalCoinsEarned: Int
 
-    // Rectangles for interactive buttons
     private val nextLevelButtonRect = RectF()
     private val replayButtonRect = RectF()
     private val mapButtonRect = RectF()
 
+    private val nextBtnState = ArcadeButtonState()
+    private val replayBtnState = ArcadeButtonState()
+    private val mapBtnState = ArcadeButtonState()
+    private val confetti = ConfettiSystem()
+
     private val overlayPaint = Paint().apply {
-        color = 0xDD070B14.toInt()
+        color = 0xDD060B18.toInt()
         style = Paint.Style.FILL
     }
 
     init {
-        // Star calculation:
-        // 1 Star: Reached the finish line! (Guaranteed)
-        // 2 Stars: Collected at least 50% of level target stars
-        // 3 Stars: Flawless flight (no damage taken) OR collected 100% of target stars
         var s = 1
         if (starsCollected >= (levelConfig.targetStars * 0.5f).toInt()) s++
         if (flawless || starsCollected >= levelConfig.targetStars) s++
         starsEarned = s.coerceIn(1, 3)
 
-        // Save progress & award coins
+        totalCoinsEarned = levelConfig.rewardCoins + starsCollected * Constants.COINS_PER_STAR
+
         GameData.setLevelStars(levelConfig.levelNumber, starsEarned)
         GameData.setLevelHighScore(levelConfig.levelNumber, score)
         GameData.highestLevelUnlocked = (levelConfig.levelNumber + 1).coerceAtMost(LevelManager.TOTAL_LEVELS)
         GameData.totalStars += starsCollected
-        GameData.addCoins(levelConfig.rewardCoins + starsCollected * Constants.COINS_PER_STAR)
+        GameData.addCoins(totalCoinsEarned)
 
         SoundManager.playPowerUp()
     }
 
     override fun update(dt: Float) {
         animTimer += dt
+        nextBtnState.update(dt)
+        replayBtnState.update(dt)
+        mapBtnState.update(dt)
+        confetti.update(dt)
     }
 
     override fun render(canvas: Canvas) {
         if (screenWidth <= 0f || screenHeight <= 0f) {
             val sw = GameSurfaceView.screenWidth.toFloat()
             val sh = GameSurfaceView.screenHeight.toFloat()
-            if (sw > 0f && sh > 0f) {
-                screenWidth = sw
-                screenHeight = sh
-            } else {
-                screenWidth = canvas.width.toFloat()
-                screenHeight = canvas.height.toFloat()
-            }
+            screenWidth = if (sw > 0f) sw else canvas.width.toFloat()
+            screenHeight = if (sh > 0f) sh else canvas.height.toFloat()
         }
 
-        // Dark victory backdrop
+        if (!confettiTriggered && screenWidth > 0f) {
+            confettiTriggered = true
+            confetti.burst(screenWidth * 0.5f, screenHeight * 0.28f, 65)
+        }
+
         canvas.drawRect(0f, 0f, screenWidth, screenHeight, overlayPaint)
 
-        val cx = screenWidth / 2f
+        val safeTop = GameSurfaceView.safeInsetTop
+        val safeBottom = GameSurfaceView.safeInsetBottom + GameSurfaceView.bannerHeight
+        val usableH = (screenHeight - safeTop - safeBottom).coerceAtLeast(screenHeight * 0.70f)
+
+        val cx = screenWidth * 0.5f
         val cardW = screenWidth * 0.88f
-        val cardH = screenHeight * 0.72f
-        val cardTop = screenHeight * 0.12f
-        val card = RectF(cx - cardW / 2f, cardTop, cx + cardW / 2f, cardTop + cardH)
+        val cardH = usableH * 0.78f
+        val cardTop = safeTop + (usableH - cardH) * 0.5f
+        val card = RectF(cx - cardW * 0.5f, cardTop, cx + cardW * 0.5f, cardTop + cardH)
 
-        // Glowing Victory Card
-        Renderer.drawGlassPanel(canvas, card, 0xFF00E676.toInt(), 32f, 0xF00A192F.toInt(), 0xF0020C1B.toInt())
+        // 1. Premium 3D Victory Card
+        GameUIHelper.drawPremiumCard(canvas, card, UITheme.GREEN, 34f)
 
-        val ch = card.height()
-
-        // 1. Victory Header
-        Renderer.drawShadowText(
-            canvas, "MISSION ACCOMPLISHED!",
-            cx, card.top + ch * 0.08f,
-            screenWidth * 0.062f, 0xFF00E676.toInt(), Paint.Align.CENTER
-        )
-        Renderer.drawShadowText(
-            canvas, levelConfig.title.uppercase(),
-            cx, card.top + ch * 0.13f,
-            screenWidth * 0.035f, 0xFF81D4FA.toInt(), Paint.Align.CENTER
+        // 2. Victory Header Ribbon
+        val titleSize = (screenWidth * 0.088f).coerceIn(42f, 84f)
+        GameUIHelper.drawOutlinedText(canvas, "MISSION COMPLETE!", cx, cardTop + cardH * 0.12f, titleSize, UITheme.GREEN, UITheme.OUTLINE_DARK)
+        GameUIHelper.drawOutlinedText(
+            canvas, levelConfig.title, cx, cardTop + cardH * 0.185f,
+            (screenWidth * 0.036f).coerceIn(22f, 36f), UITheme.CYAN, UITheme.OUTLINE_DARK, useDisplayFont = false
         )
 
-        // 2. Big 3-Star Celebration
-        val starY = card.top + ch * 0.23f
-        val starGap = screenWidth * 0.22f
-        val starRadius = screenWidth * 0.08f
-
-        for (i in 1..3) {
-            val sx = cx + (i - 2) * starGap
-            val starEarned = i <= starsEarned
-            val delay = i * 0.25f
-            val starAnim = ((animTimer - delay) / 0.3f).coerceIn(0f, 1f)
-            val scale = if (starEarned) 1f + 0.15f * sin((animTimer + i) * 6f).toFloat() else 0.8f
-            val curR = starRadius * scale * (if (starEarned) starAnim else 1f)
-
-            // Star shape
-            val color = if (starEarned) Constants.STAR_COLOR else 0x44FFFFFF
-            Renderer.drawStar(canvas, Vector2(sx, starY), curR, 5, color)
+        // 3. Animated 3-Star Rating Pop-In
+        val starY = cardTop + cardH * 0.32f
+        val starSpacing = cardW * 0.25f
+        val baseStarR = (screenWidth * 0.072f).coerceIn(36f, 68f)
+        for (i in 0 until 3) {
+            val sx = cx + (i - 1) * starSpacing
+            val sy = if (i == 1) starY - 18f else starY
+            val earned = (i + 1) <= starsEarned
+            val delay = i * 0.18f
+            val t = ((animTimer - delay) / 0.28f).coerceIn(0f, 1f)
+            val pop = if (earned) (0.4f + 0.6f * t + sin(t * Math.PI).toFloat() * 0.22f) else 0.85f
+            canvas.save()
+            canvas.scale(pop, pop, sx, sy)
+            GameUIHelper.drawStarIcon(canvas, sx, sy, if (i == 1) baseStarR * 1.15f else baseStarR, earned && t > 0.05f)
+            canvas.restore()
         }
 
-        // Subtitle below stars
-        val starDesc = when (starsEarned) {
-            3 -> "★ ★ ★  PERFECT 3-STAR VICTORY!  ★ ★ ★"
-            2 -> "★ ★ ☆  GREAT FLIGHT!  ☆ ★ ★"
-            else -> "★ ☆ ☆  MISSION SURVIVED!  ☆ ☆ ★"
-        }
-        Renderer.drawShadowText(
-            canvas, starDesc, cx, card.top + ch * 0.32f,
-            screenWidth * 0.034f, 0xFFFFD700.toInt(), Paint.Align.CENTER
+        // 4. Counting-Up Stats Box
+        val countFrac = (animTimer / 0.85f).coerceIn(0f, 1f)
+        val shownScore = (score * countFrac).toInt()
+        val shownCoins = (totalCoinsEarned * countFrac).toInt()
+
+        val statRect = RectF(card.left + cardW * 0.07f, cardTop + cardH * 0.44f, card.right - cardW * 0.07f, cardTop + cardH * 0.63f)
+        GameUIHelper.drawPremiumCard(canvas, statRect, UITheme.GOLD, 22f, 0xCC0D1B35.toInt(), 0xCC071022.toInt())
+
+        val rowSize = (screenWidth * 0.044f).coerceIn(24f, 44f)
+        GameUIHelper.drawOutlinedText(canvas, "SCORE:  $shownScore", cx, statRect.top + statRect.height() * 0.34f, rowSize, UITheme.TEXT_WHITE, UITheme.OUTLINE_DARK)
+        GameUIHelper.drawOutlinedText(canvas, "COINS EARNED:  +$shownCoins \u20B9", cx, statRect.top + statRect.height() * 0.66f, rowSize * 0.88f, UITheme.GOLD, UITheme.OUTLINE_DARK)
+        val bonusText = if (flawless) "FLAWLESS FLIGHT BONUS!" else "TIME: ${survivalTime.toInt()}s  \u2022  STARS: $starsCollected"
+        GameUIHelper.drawOutlinedText(canvas, bonusText, cx, statRect.top + statRect.height() * 0.90f, (screenWidth * 0.030f).coerceIn(18f, 30f), UITheme.CYAN, UITheme.OUTLINE_DARK, useDisplayFont = false)
+
+        // 5. Tactile 3D Buttons
+        val btnW = cardW * 0.84f
+        val btnH = (cardH * 0.115f).coerceIn(76f, 126f)
+        val nextTop = cardTop + cardH * 0.68f
+        nextLevelButtonRect.set(cx - btnW * 0.5f, nextTop, cx + btnW * 0.5f, nextTop + btnH)
+
+        val subTop = nextTop + btnH + cardH * 0.035f
+        val subGap = cardW * 0.04f
+        val halfBtnW = (btnW - subGap) * 0.5f
+        val subH = (cardH * 0.095f).coerceIn(66f, 108f)
+        replayButtonRect.set(cx - btnW * 0.5f, subTop, cx - btnW * 0.5f + halfBtnW, subTop + subH)
+        mapButtonRect.set(cx - btnW * 0.5f + halfBtnW + subGap, subTop, cx + btnW * 0.5f, subTop + subH)
+
+        val nextPulse = 1f + 0.022f * sin(animTimer * 4.5f)
+        val hasNext = levelConfig.levelNumber < LevelManager.TOTAL_LEVELS
+        GameUIHelper.draw3DButton(
+            canvas, nextLevelButtonRect,
+            if (hasNext) "NEXT LEVEL" else "ALL COMPLETE!",
+            UITheme.BTN_PLAY_GREEN, nextBtnState, pulseScale = nextPulse
         )
+        GameUIHelper.draw3DButton(canvas, replayButtonRect, "REPLAY", UITheme.BTN_CYAN, replayBtnState)
+        GameUIHelper.draw3DButton(canvas, mapButtonRect, "HOME", UITheme.BTN_SLATE, mapBtnState)
 
-        // 3. Stat Tiles: Distance Flown, Stars Collected, Coins Earned
-        val stats = listOf(
-            Triple("🚩 DISTANCE", "${levelConfig.distanceMeters}m", "100% REACHED"),
-            Triple("★ STARS", "+$starsCollected", "${(starsCollected.toFloat() / levelConfig.targetStars * 100).toInt()}%"),
-            Triple("🪙 REWARD", "+${levelConfig.rewardCoins}", "VICTORY BONUS")
-        )
-        val tileGap = screenWidth * 0.02f
-        val tileW = (cardW - tileGap * 4f) / 3f
-        val tileH = ch * 0.17f
-        val tileTop = card.top + ch * 0.37f
-
-        stats.forEachIndexed { i, (label, value, sub) ->
-            val l = card.left + tileGap + i * (tileW + tileGap)
-            val tile = RectF(l, tileTop, l + tileW, tileTop + tileH)
-            Renderer.drawGlassPanel(canvas, tile, 0x4400E5FF, 16f, 0x55112240, 0x550A192F)
-            Renderer.drawShadowText(canvas, label, tile.centerX(), tile.top + tileH * 0.32f, screenWidth * 0.025f, 0xFF81D4FA.toInt(), Paint.Align.CENTER)
-            Renderer.drawShadowText(canvas, value, tile.centerX(), tile.top + tileH * 0.64f, screenWidth * 0.046f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
-            Renderer.drawShadowText(canvas, sub, tile.centerX(), tile.bottom - tileH * 0.12f, screenWidth * 0.022f, 0xFF00E676.toInt(), Paint.Align.CENTER)
-        }
-
-        // Score summary
-        Renderer.drawShadowText(
-            canvas, "TOTAL SCORE: $score",
-            cx, card.top + ch * 0.60f,
-            screenWidth * 0.045f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER
-        )
-
-        // 4. Action Buttons
-        val btnW = cardW * 0.85f
-        val btnH = screenHeight * 0.06f
-        val gap = screenHeight * 0.015f
-        var top = card.top + ch * 0.67f
-
-        // Next Level Button (Prominent Glowing Green)
-        nextLevelButtonRect.set(cx - btnW / 2f, top, cx + btnW / 2f, top + btnH)
-        val hasNextLevel = levelConfig.levelNumber < LevelManager.TOTAL_LEVELS
-        val nextLevelNumber = levelConfig.levelNumber + 1
-        val nextBtnText = if (hasNextLevel) "NEXT LEVEL $nextLevelNumber  ▶" else "VICTORY MAP 🗺️"
-        Renderer.drawGlossyButton(canvas, nextLevelButtonRect, nextBtnText, 0xFF00E676.toInt(), 0xFF052110.toInt())
-
-        top += btnH + gap
-
-        // Replay Button (Cyan)
-        val halfW = (btnW - gap) / 2f
-        replayButtonRect.set(cx - btnW / 2f, top, cx - gap / 2f, top + btnH * 0.9f)
-        Renderer.drawGlossyButton(canvas, replayButtonRect, "REPLAY ↺", 0xFF00B0FF.toInt(), 0xFF021B2F.toInt())
-
-        // Levels Map Button (Gold)
-        mapButtonRect.set(cx + gap / 2f, top, cx + btnW / 2f, top + btnH * 0.9f)
-        Renderer.drawGlossyButton(canvas, mapButtonRect, "MAP 🗺️", 0xFFFFB300.toInt(), 0xFF261800.toInt())
+        // 6. Confetti over card
+        confetti.render(canvas)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN) {
-            val x = event.x
-            val y = event.y
-
-            if (nextLevelButtonRect.contains(x, y)) {
-                if (levelConfig.levelNumber < LevelManager.TOTAL_LEVELS) {
-                    val nextLvl = levelConfig.levelNumber + 1
-                    val nextConfig = LevelManager.getLevel(nextLvl)
-                    surfaceView.setScreen(GameScreen(surfaceView, levelConfig = nextConfig))
-                } else {
-                    surfaceView.setScreen(LevelSelectScreen(surfaceView))
-                }
-                return true
-            }
-
-            if (replayButtonRect.contains(x, y)) {
-                surfaceView.setScreen(GameScreen(surfaceView, levelConfig = levelConfig))
-                return true
-            }
-
-            if (mapButtonRect.contains(x, y)) {
-                surfaceView.setScreen(LevelSelectScreen(surfaceView))
-                return true
-            }
+        if (nextBtnState.handleTouch(event, nextLevelButtonRect)) {
+            val nextLvl = (levelConfig.levelNumber + 1).coerceAtMost(LevelManager.TOTAL_LEVELS)
+            GameData.selectedLevel = nextLvl
+            surfaceView.setScreen(GameScreen(surfaceView, LevelManager.getLevel(nextLvl)))
+            return true
         }
-        return true
-    }
-
-    override fun onSizeChanged(width: Float, height: Float) {
-        screenWidth = width
-        screenHeight = height
+        if (replayBtnState.handleTouch(event, replayButtonRect)) {
+            surfaceView.setScreen(GameScreen(surfaceView, levelConfig))
+            return true
+        }
+        if (mapBtnState.handleTouch(event, mapButtonRect)) {
+            surfaceView.setScreen(MenuScreen(surfaceView))
+            return true
+        }
+        return event.actionMasked == MotionEvent.ACTION_DOWN
     }
 
     override fun onBackPressed(): Boolean {
-        surfaceView.setScreen(LevelSelectScreen(surfaceView))
+        surfaceView.setScreen(MenuScreen(surfaceView))
         return true
     }
 }

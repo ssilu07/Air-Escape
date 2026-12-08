@@ -242,22 +242,38 @@ class LevelSelectScreen(
             }
 
             if (isUnlocked) {
-                // Node Body
+                val biomeAccent = com.royals.airescape.level.LevelBiome.forLevel(lvl).hudAccentColor
                 val bodyColor = when {
-                    isMajorBoss -> 0xFF880E4F.toInt()
-                    isBoss -> 0xFF4A148C.toInt()
-                    isCurrent -> 0xFF006064.toInt()
-                    else -> 0xFF0D47A1.toInt()
+                    isMajorBoss -> 0xFFC2185B.toInt()
+                    isBoss -> 0xFF7B1FA2.toInt()
+                    isCurrent -> 0xFF00C853.toInt()
+                    else -> 0xFF0284C7.toInt()
                 }
+                val lipColor = when {
+                    isMajorBoss -> 0xFF6A0033.toInt()
+                    isBoss -> 0xFF38006B.toInt()
+                    isCurrent -> 0xFF006B2E.toInt()
+                    else -> 0xFF004F8A.toInt()
+                }
+
+                // 3D Bottom Lip
+                nodePaint.color = lipColor
+                canvas.drawCircle(nx, ny + 7f, r, nodePaint)
+
+                // Node Body
                 nodePaint.color = bodyColor
                 canvas.drawCircle(nx, ny, r, nodePaint)
 
-                // Outer Rim
+                // Glossy top shine
+                nodePaint.color = 0x38FFFFFF
+                canvas.drawOval(nx - r * 0.65f, ny - r * 0.85f, nx + r * 0.65f, ny - r * 0.12f, nodePaint)
+
+                // Outer Rim (biome-tinted!)
                 val rimColor = when {
                     isMajorBoss -> 0xFFFFD700.toInt()
                     isBoss -> 0xFFFF1744.toInt()
-                    isCurrent -> 0xFF00E5FF.toInt()
-                    else -> 0xFF4FC3F7.toInt()
+                    isCurrent -> 0xFF00E676.toInt()
+                    else -> biomeAccent
                 }
                 nodeStroke.color = rimColor
                 canvas.drawCircle(nx, ny, r, nodeStroke)
@@ -266,44 +282,42 @@ class LevelSelectScreen(
                 if (isCurrent) {
                     val pulse = 1f + 0.15f * sin(timer * 6f).toFloat()
                     val haloPaint = Paint(nodeStroke).apply {
-                        strokeWidth = 2.5f
-                        alpha = ((0.7f - 0.3f * (pulse - 1f)) * 255).toInt().coerceIn(0, 255)
+                        strokeWidth = 3f
+                        alpha = ((0.75f - 0.3f * (pulse - 1f)) * 255).toInt().coerceIn(0, 255)
                     }
-                    canvas.drawCircle(nx, ny, r * pulse * 1.25f, haloPaint)
+                    canvas.drawCircle(nx, ny, r * pulse * 1.28f, haloPaint)
                 }
 
-                // Level Number / Boss Icon
-                if (isMajorBoss) {
-                    nodeTextPaint.textSize = r * 0.75f
-                    canvas.drawText("💀", nx, ny + r * 0.3f, nodeTextPaint)
-                } else if (isBoss) {
-                    nodeTextPaint.textSize = r * 0.75f
-                    canvas.drawText("👑", nx, ny + r * 0.3f, nodeTextPaint)
-                } else {
-                    nodeTextPaint.textSize = if (lvl >= 100) r * 0.65f else r * 0.75f
-                    canvas.drawText("$lvl", nx, ny + r * 0.28f, nodeTextPaint)
+                // Outlined Arcade Level Number / Boss Icon
+                val labelTxt = when {
+                    isMajorBoss -> "\uD83D\uDC80"
+                    isBoss -> "\uD83D\uDC51"
+                    else -> "$lvl"
                 }
+                val txtSz = if (lvl >= 100 && !isBoss) r * 0.66f else r * 0.80f
+                com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+                    canvas, labelTxt, nx, ny + txtSz * 0.35f, txtSz,
+                    com.royals.airescape.ui.UITheme.TEXT_WHITE,
+                    com.royals.airescape.ui.UITheme.OUTLINE_DARK
+                )
 
-                // Star Badges under the node
-                val starY = ny + r + 14f
-                val starR = 6.5f
+                // 3-Star Vector Badges under the node
+                val starY = ny + r + 18f
+                val starR = 8.5f
                 for (s in 1..3) {
-                    val sx = nx + (s - 2) * 16f
-                    val starEarned = s <= stars
-                    Renderer.drawStar(
-                        canvas, Vector2(sx, starY),
-                        starR, 5,
-                        if (starEarned) Constants.STAR_COLOR else 0x44FFFFFF
-                    )
+                    val sx = nx + (s - 2) * 19f
+                    com.royals.airescape.ui.GameUIHelper.drawStarIcon(canvas, sx, starY, starR, s <= stars)
                 }
 
                 // "PLAY" Pill over Current Level
                 if (isCurrent) {
-                    val pillW = 60f
-                    val pillH = 22f
-                    val pillRect = RectF(nx - pillW / 2f, ny - r - 26f, nx + pillW / 2f, ny - r - 4f)
-                    Renderer.drawGlassPanel(canvas, pillRect, 0xFF00E676.toInt(), pillH / 2f, 0xFF00E676.toInt(), 0xFF00B0FF.toInt())
-                    Renderer.drawShadowText(canvas, "PLAY", nx, ny - r - 9f, 13f, 0xFF002211.toInt(), Paint.Align.CENTER)
+                    val pillW = 74f
+                    val pillH = 26f
+                    val pillRect = RectF(nx - pillW / 2f, ny - r - 30f, nx + pillW / 2f, ny - r - 4f)
+                    com.royals.airescape.ui.GameUIHelper.draw3DButton(
+                        canvas, pillRect, "PLAY", com.royals.airescape.ui.UITheme.BTN_PLAY_GREEN,
+                        cornerRadius = pillH / 2f, lipHeight = 4f
+                    )
                 }
 
             } else {

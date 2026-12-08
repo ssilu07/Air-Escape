@@ -164,7 +164,9 @@ class MissileInfoScreen(private val surfaceView: GameSurfaceView) : Screen {
     override fun render(canvas: Canvas) {
         if (!layoutDone) return
 
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
+        val bgTheme = com.royals.airescape.data.ThemeConfig.THEMES.firstOrNull { it.id == com.royals.airescape.data.GameData.selectedTheme }
+            ?: com.royals.airescape.data.ThemeConfig.THEMES[0]
+        com.royals.airescape.ui.GameUIHelper.drawAtmosphericSky(canvas, screenWidth, screenHeight, bgTheme, 0f)
 
         // Render cards
         for (i in missiles.indices) {
@@ -174,51 +176,52 @@ class MissileInfoScreen(private val surfaceView: GameSurfaceView) : Screen {
             }
         }
 
-        // Header overlay background (sticky top)
-        val headerPaint = Paint().apply {
-            color = Constants.BACKGROUND_COLOR.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawRect(0f, 0f, screenWidth, topMargin - 10f, headerPaint)
+        // Sticky top header card
+        val headerRect = RectF(0f, 0f, screenWidth, topMargin - 10f)
+        com.royals.airescape.ui.GameUIHelper.drawPremiumCard(canvas, headerRect, com.royals.airescape.ui.UITheme.CYAN, 0f)
 
-        // Back button & Title
-        Renderer.drawButton(canvas, backButtonRect, "BACK", color = 0xFF546E7A, textColor = 0xFFFFFFFF)
-
-        titlePaint.textSize = screenWidth * 0.055f
-        canvas.drawText("MISSILE GUIDE", screenWidth / 2f, backButtonRect.centerY() + titlePaint.textSize * 0.35f, titlePaint)
+        // Back button & Outlined Title
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(canvas, backButtonRect, "BACK", com.royals.airescape.ui.UITheme.BTN_SLATE)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "MISSILE GUIDE", screenWidth / 2f, backButtonRect.centerY() + screenWidth * 0.020f,
+            (screenWidth * 0.058f).coerceIn(32f, 56f),
+            com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK
+        )
     }
 
     private fun drawMissileCard(canvas: Canvas, rect: RectF, info: MissileInfo) {
-        // Background card
-        canvas.drawRoundRect(rect, 14f, 14f, cardBgPaint)
-
-        // Accent indicator bar on left
-        val barPaint = Paint().apply {
-            color = info.color.toInt()
-            style = Paint.Style.FILL
-        }
-        val barRect = RectF(rect.left, rect.top, rect.left + 8f, rect.bottom)
-        canvas.drawRoundRect(barRect, 8f, 8f, barPaint)
+        // 3D Aviation Card with threat color accent
+        com.royals.airescape.ui.GameUIHelper.drawPremiumCard(canvas, rect, info.color.toInt(), 22f)
 
         // Missile Icon
         val iconCx = rect.left + rect.height() * 0.42f
         val iconCy = rect.centerY()
-        drawMissileIcon(canvas, iconCx, iconCy, rect.height() * 0.24f, info.color)
+        drawMissileIcon(canvas, iconCx, iconCy, rect.height() * 0.25f, info.color)
 
-        // Name
+        // Outlined Name
         val textLeft = rect.left + rect.height() * 0.85f
-        namePaint.color = info.color.toInt()
-        namePaint.textSize = rect.height() * 0.22f
-        canvas.drawText(info.name, textLeft, rect.top + rect.height() * 0.32f, namePaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, info.name, textLeft, rect.top + rect.height() * 0.34f,
+            (rect.height() * 0.22f).coerceIn(26f, 44f),
+            info.color.toInt(), com.royals.airescape.ui.UITheme.OUTLINE_DARK, Paint.Align.LEFT
+        )
 
         // Tagline
-        taglinePaint.textSize = rect.height() * 0.14f
-        canvas.drawText(info.tagline, textLeft, rect.top + rect.height() * 0.52f, taglinePaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, info.tagline, textLeft, rect.top + rect.height() * 0.56f,
+            (rect.height() * 0.14f).coerceIn(18f, 30f),
+            com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK,
+            Paint.Align.LEFT, useDisplayFont = false, outlineWidth = 3f
+        )
 
         // Bullets / Details
-        detailPaint.textSize = rect.height() * 0.12f
-        val bulletText = info.details.joinToString(" • ")
-        canvas.drawText(bulletText, textLeft, rect.top + rect.height() * 0.78f, detailPaint)
+        val bulletText = info.details.joinToString("  \u2022  ")
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, bulletText, textLeft, rect.top + rect.height() * 0.80f,
+            (rect.height() * 0.115f).coerceIn(15f, 24f),
+            com.royals.airescape.ui.UITheme.TEXT_MUTED, com.royals.airescape.ui.UITheme.OUTLINE_DARK,
+            Paint.Align.LEFT, useDisplayFont = false, outlineWidth = 2.5f
+        )
     }
 
     private fun drawMissileIcon(canvas: Canvas, cx: Float, cy: Float, size: Float, color: Long) {

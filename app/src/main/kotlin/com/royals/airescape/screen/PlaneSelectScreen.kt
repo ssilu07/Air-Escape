@@ -182,25 +182,31 @@ class PlaneSelectScreen(private val surfaceView: GameSurfaceView) : Screen {
     override fun render(canvas: Canvas) {
         if (!layoutDone) return
 
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
+        val bgTheme = com.royals.airescape.data.ThemeConfig.THEMES.firstOrNull { it.id == GameData.selectedTheme }
+            ?: com.royals.airescape.data.ThemeConfig.THEMES[0]
+        com.royals.airescape.ui.GameUIHelper.drawAtmosphericSky(canvas, screenWidth, screenHeight, bgTheme, 0f)
 
         val padding = screenWidth * 0.04f
 
         // Back button (top-left)
-        Renderer.drawButton(
-            canvas, backButtonRect, "BACK",
-            color = 0xFF546E7A,
-            textColor = 0xFFFFFFFF
+        com.royals.airescape.ui.GameUIHelper.draw3DButton(
+            canvas, backButtonRect, "BACK", com.royals.airescape.ui.UITheme.BTN_SLATE
         )
 
         // Title (centered, below back button row)
-        titlePaint.textSize = screenWidth * 0.06f
-        canvas.drawText("SELECT PLANE", screenWidth / 2f, screenHeight * 0.075f, titlePaint)
+        com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+            canvas, "HANGAR", screenWidth / 2f, screenHeight * 0.078f,
+            (screenWidth * 0.068f).coerceIn(36f, 64f),
+            com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK
+        )
 
-        // Total stars (top-right, aligned with back button)
-        starsHudPaint.textSize = screenWidth * 0.038f
-        val starsText = "\u2605 ${GameData.totalStars}"
-        canvas.drawText(starsText, screenWidth - padding, backButtonRect.centerY() + screenWidth * 0.013f, starsHudPaint)
+        // Total stars pill (top-right)
+        val pillW = screenWidth * 0.28f
+        val pillRect = RectF(screenWidth - padding - pillW, backButtonRect.top, screenWidth - padding, backButtonRect.bottom)
+        com.royals.airescape.ui.GameUIHelper.drawCurrencyPill(
+            canvas, pillRect, "\u2605", "${GameData.totalStars}",
+            com.royals.airescape.ui.UITheme.GOLD, com.royals.airescape.ui.UITheme.GOLD_DARK
+        )
 
         // Plane cards
         val selectedId = GameData.selectedPlane
@@ -211,9 +217,14 @@ class PlaneSelectScreen(private val surfaceView: GameSurfaceView) : Screen {
             val cardH = rect.height()
             val cardW = rect.width()
 
-            // Card background (Dark sci-fi hangar style)
-            cardBgPaint.color = 0xFF161B26.toInt()
-            canvas.drawRoundRect(rect, 14f, 14f, cardBgPaint)
+            // 3D Aviation Hangar Card
+            val isSelected = plane.id == selectedId
+            val accent = when {
+                isSelected -> com.royals.airescape.ui.UITheme.GREEN
+                unlocked -> com.royals.airescape.ui.UITheme.CYAN
+                else -> 0xFF475569.toInt()
+            }
+            com.royals.airescape.ui.GameUIHelper.drawPremiumCard(canvas, rect, accent, 22f)
 
             // Plane preview bitmap (upper half of card)
             val previewCenterX = rect.centerX()
@@ -221,9 +232,12 @@ class PlaneSelectScreen(private val surfaceView: GameSurfaceView) : Screen {
             val previewSize = (cardW * 0.35f).coerceAtMost(cardH * 0.36f)
             drawPlanePreview(canvas, previewCenterX, previewCenterY, previewSize, plane)
 
-            // Name
-            namePaint.textSize = cardW * 0.15f
-            canvas.drawText(plane.name, rect.centerX(), rect.top + cardH * 0.62f, namePaint)
+            // Outlined Name
+            com.royals.airescape.ui.GameUIHelper.drawOutlinedText(
+                canvas, plane.name, rect.centerX(), rect.top + cardH * 0.62f,
+                (cardW * 0.145f).coerceIn(24f, 44f),
+                com.royals.airescape.ui.UITheme.TEXT_WHITE, com.royals.airescape.ui.UITheme.OUTLINE_DARK
+            )
 
             // Stat bars (Speed & Power)
             val barW = cardW * 0.8f

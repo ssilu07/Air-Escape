@@ -7,15 +7,16 @@ import android.view.MotionEvent
 import com.royals.airescape.data.Constants
 import com.royals.airescape.data.GameData
 import com.royals.airescape.engine.GameSurfaceView
-import com.royals.airescape.engine.Renderer
+import com.royals.airescape.level.LevelManager
+import com.royals.airescape.ui.ArcadeButtonState
+import com.royals.airescape.ui.ConfettiSystem
+import com.royals.airescape.ui.GameUIHelper
+import com.royals.airescape.ui.UITheme
 import kotlin.math.sin
 
 /**
- * Game-over screen shown after the player is hit.
- *
- * Displays the final score, stars collected, survival time,
- * and whether a new high score was achieved. Provides buttons
- * to retry or return to the main menu.
+ * Play-Store-grade Game Over screen with dimmed backdrop, counting-up score,
+ * celebratory confetti on New Best, and tactile 3D Play Again / Home buttons.
  */
 class GameOverScreen(
     private val surfaceView: GameSurfaceView,
@@ -24,221 +25,152 @@ class GameOverScreen(
     private val survivalTime: Float
 ) : Screen {
 
-    // ── Computed state ───────────────────────────────────────────────
     private var isNewHighScore = false
     private var scoreSubmitted = false
-
-    // ── Layout ───────────────────────────────────────────────────────
     private var screenWidth = 0f
     private var screenHeight = 0f
     private var layoutDone = false
+    private var animTimer = 0f
+    private var confettiTriggered = false
 
-    // ── Buttons ──────────────────────────────────────────────────────
     private val retryButtonRect = RectF()
     private val menuButtonRect = RectF()
+    private val retryBtnState = ArcadeButtonState()
+    private val menuBtnState = ArcadeButtonState()
+    private val confetti = ConfettiSystem()
 
-    // ── Animation ────────────────────────────────────────────────────
-    private var animTimer = 0f
-
-    // ── Paints ───────────────────────────────────────────────────────
     private val overlayPaint = Paint().apply {
-        color = 0xFF000000.toInt()
-        alpha = 180
+        color = 0xDC08040C.toInt()
         style = Paint.Style.FILL
     }
 
-    private val gameOverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF1744.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-
-    private val scorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-
-    private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFCCCCCC.toInt()
-        textAlign = Paint.Align.CENTER
-    }
-
-    private val newHighScorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Constants.STAR_COLOR.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-
-    // ── Initialisation ───────────────────────────────────────────────
-
     override fun onEnter() {
-        submitScoreIfNeeded()
-    }
-
-    // ── Layout ───────────────────────────────────────────────────────
-
-    private fun layoutIfNeeded() {
-        val sw = GameSurfaceView.screenWidth.toFloat()
-        val sh = GameSurfaceView.screenHeight.toFloat()
-        if (sw <= 0f || sh <= 0f) return
-
-        screenWidth = sw
-        screenHeight = sh
-
-        val safeTop = GameSurfaceView.safeInsetTop
-        val safeBottom = GameSurfaceView.safeInsetBottom + GameSurfaceView.bannerHeight
-        val usableH = (sh - safeTop - safeBottom).coerceAtLeast(sh * 0.70f)
-
-        val btnW = sw * 0.7f
-        val btnH = usableH * 0.065f
-        val centerX = sw / 2f
-        val gap = usableH * 0.020f
-
-        val retryTop = safeTop + usableH * 0.68f
-        retryButtonRect.set(
-            centerX - btnW / 2f, retryTop,
-            centerX + btnW / 2f, retryTop + btnH
-        )
-
-        val menuTop = retryTop + btnH + gap
-        menuButtonRect.set(
-            centerX - btnW / 2f, menuTop,
-            centerX + btnW / 2f, menuTop + btnH
-        )
-
-        layoutDone = true
-
         submitScoreIfNeeded()
     }
 
     private fun submitScoreIfNeeded() {
         if (scoreSubmitted) return
         scoreSubmitted = true
-        isNewHighScore = score > GameData.highScore
-        GameData.submitScore(score, starsCollected)
+        if (score > GameData.highScore) {
+            GameData.highScore = score
+            isNewHighScore = true
+        }
+        GameData.totalStars += starsCollected
+        GameData.addCoins(starsCollected * Constants.COINS_PER_STAR)
     }
 
-    // ── Screen interface ─────────────────────────────────────────────
+    private fun layoutIfNeeded() {
+        val sw = GameSurfaceView.screenWidth.toFloat()
+        val sh = GameSurfaceView.screenHeight.toFloat()
+        if (sw <= 0f || sh <= 0f) return
+        screenWidth = sw
+        screenHeight = sh
+        layoutDone = true
+    }
 
     override fun update(dt: Float) {
         if (!layoutDone) layoutIfNeeded()
         animTimer += dt
+        retryBtnState.update(dt)
+        menuBtnState.update(dt)
+        confetti.update(dt)
     }
 
     override fun render(canvas: Canvas) {
-        if (!layoutDone) return
+        if (!layoutDone) layoutIfNeeded()
+        val sw = if (screenWidth > 0f) screenWidth else canvas.width.toFloat()
+        val sh = if (screenHeight > 0f) screenHeight else canvas.height.toFloat()
 
-        // Semi-transparent dark overlay
-        canvas.drawRect(0f, 0f, screenWidth, screenHeight, overlayPaint)
+        if (isNewHighScore && !confettiTriggered && sw > 0f) {
+            confettiTriggered = true
+            confetti.burst(sw * 0.5f, sh * 0.30f, 55)
+        }
 
-        val centerX = screenWidth / 2f
+        canvas.drawRect(0f, 0f, sw, sh, overlayPaint)
+
         val safeTop = GameSurfaceView.safeInsetTop
         val safeBottom = GameSurfaceView.safeInsetBottom + GameSurfaceView.bannerHeight
-        val usableH = (screenHeight - safeTop - safeBottom).coerceAtLeast(screenHeight * 0.70f)
+        val usableH = (sh - safeTop - safeBottom).coerceAtLeast(sh * 0.70f)
 
-        // "GAME OVER" text with neon glow
-        val goSize = screenWidth * 0.11f
-        gameOverPaint.textSize = goSize
-        canvas.drawText("GAME OVER", centerX, safeTop + usableH * 0.16f, gameOverPaint)
+        val cx = sw * 0.5f
+        val cardW = sw * 0.88f
+        val cardH = usableH * 0.72f
+        val cardTop = safeTop + (usableH - cardH) * 0.5f
+        val card = RectF(cx - cardW * 0.5f, cardTop, cx + cardW * 0.5f, cardTop + cardH)
 
-        // Rank determination based on score
-        val (rankTitle, rankColor) = when {
-            score >= 3000 -> "TITAN SLAYER [DIAMOND]" to 0xFF00E5FF.toInt()
-            score >= 1500 -> "ELITE COMMANDER [GOLD]" to 0xFFFFD700.toInt()
-            score >= 600 -> "VETERAN ACE [SILVER]" to 0xFFE0E0E0.toInt()
-            else -> "ROOKIE CADET [BRONZE]" to 0xFFCD7F32.toInt()
-        }
+        // 1. Premium 3D Card
+        val accent = if (isNewHighScore) UITheme.GOLD else UITheme.RED
+        GameUIHelper.drawPremiumCard(canvas, card, accent, 34f)
 
-        // Debrief Tech Card (Screenshot 5 style)
-        val cardW = screenWidth * 0.86f
-        val cardTop = safeTop + usableH * 0.20f
-        val cardBottom = safeTop + usableH * 0.65f
-        val cardRect = RectF(centerX - cardW / 2f, cardTop, centerX + cardW / 2f, cardBottom)
-        Renderer.drawTechPanel(canvas, cardRect, 0xEE0D1B2A.toInt(), rankColor, 16f)
+        // 2. Title
+        val titleSize = (sw * 0.105f).coerceIn(48f, 96f)
+        GameUIHelper.drawOutlinedText(canvas, "GAME OVER", cx, cardTop + cardH * 0.14f, titleSize, UITheme.RED, UITheme.OUTLINE_DARK)
 
-        // Pilot Rank Badge
-        detailPaint.textSize = screenWidth * 0.038f
-        detailPaint.color = rankColor
-        detailPaint.isFakeBoldText = true
-        canvas.drawText("\uD83C\uDFC6 PILOT RANK: $rankTitle", centerX, cardTop + screenWidth * 0.08f, detailPaint)
-        detailPaint.isFakeBoldText = false
-
-        // Score
-        scorePaint.textSize = screenWidth * 0.10f
-        canvas.drawText("$score", centerX, cardTop + screenWidth * 0.20f, scorePaint)
-
-        scorePaint.textSize = screenWidth * 0.032f
-        scorePaint.color = 0xFF81D4FA.toInt()
-        canvas.drawText("FINAL SCORE  \u2022  HIGH: ${GameData.highScore.coerceAtLeast(score)}", centerX, cardTop + screenWidth * 0.25f, scorePaint)
-        scorePaint.color = 0xFFFFFFFF.toInt()
-
-        // Stars + Coins collected (1 Star = 1 Coin)
-        val starIcon = "\u2605"
-        val coinIcon = "\uD83E\uDE99"
-        detailPaint.textSize = screenWidth * 0.040f
-        detailPaint.color = 0xFFFFD700.toInt()
-        canvas.drawText(
-            "$starIcon $starsCollected Stars  |  $coinIcon $starsCollected Coins",
-            centerX, cardTop + screenWidth * 0.33f, detailPaint
-        )
-
-        // Wallet balance
-        detailPaint.textSize = screenWidth * 0.036f
-        detailPaint.color = 0xFFCCCCCC.toInt()
-        val walletRs = String.format(java.util.Locale.US, "%.2f", GameData.totalCoins / Constants.COINS_PER_RUPEE.toFloat())
-        canvas.drawText(
-            "Wallet Balance: $coinIcon ${GameData.totalCoins} Coins (\u20B9$walletRs)",
-            centerX, cardTop + screenWidth * 0.40f, detailPaint
-        )
-
-        // Survival time
-        val totalSeconds = survivalTime.toInt()
-        val minutes = totalSeconds / 60
-        val seconds = totalSeconds % 60
-        val timeStr = String.format("Survived %d:%02d", minutes, seconds)
-        detailPaint.textSize = screenWidth * 0.038f
-        detailPaint.color = 0xFF00E5FF.toInt()
-        canvas.drawText("\u23F1 $timeStr", centerX, cardTop + screenWidth * 0.47f, detailPaint)
-
-        // New high score indicator (pulsing gold)
         if (isNewHighScore) {
-            val pulse = 0.7f + 0.3f * sin(animTimer * 4f)
-            newHighScorePaint.textSize = screenWidth * 0.055f
-            newHighScorePaint.alpha = (pulse * 255).toInt().coerceIn(0, 255)
-            canvas.drawText("\u26A0 NEW HIGH SCORE! \u26A0", centerX, cardTop + screenWidth * 0.55f, newHighScorePaint)
+            val badgePulse = 1f + 0.06f * sin(animTimer * 6f)
+            canvas.save()
+            canvas.scale(badgePulse, badgePulse, cx, cardTop + cardH * 0.23f)
+            GameUIHelper.drawOutlinedText(
+                canvas, "\u2605 NEW HIGH SCORE! \u2605", cx, cardTop + cardH * 0.235f,
+                (sw * 0.048f).coerceIn(26f, 48f), UITheme.GOLD, UITheme.OUTLINE_DARK
+            )
+            canvas.restore()
         }
 
-        // Retry button (green)
-        Renderer.drawButton(
-            canvas, retryButtonRect, "RETRY",
-            color = 0xFF00E676,
-            textColor = 0xFF1A1A2E
+        // 3. Counting-up Score & Run Stats
+        val frac = (animTimer / 0.75f).coerceIn(0f, 1f)
+        val shownScore = (score * frac).toInt()
+        val shownCoins = (starsCollected * Constants.COINS_PER_STAR * frac).toInt()
+
+        val statRect = RectF(card.left + cardW * 0.08f, cardTop + cardH * 0.29f, card.right - cardW * 0.08f, cardTop + cardH * 0.59f)
+        GameUIHelper.drawPremiumCard(canvas, statRect, UITheme.CYAN, 22f, 0xCC0D1B35.toInt(), 0xCC071022.toInt())
+
+        GameUIHelper.drawOutlinedText(
+            canvas, "$shownScore", cx, statRect.top + statRect.height() * 0.38f,
+            (sw * 0.12f).coerceIn(58f, 112f), UITheme.TEXT_WHITE, UITheme.OUTLINE_DARK
+        )
+        GameUIHelper.drawOutlinedText(
+            canvas, "BEST: ${GameData.highScore}", cx, statRect.top + statRect.height() * 0.58f,
+            (sw * 0.038f).coerceIn(22f, 38f), UITheme.GOLD, UITheme.OUTLINE_DARK, useDisplayFont = false
+        )
+        GameUIHelper.drawOutlinedText(
+            canvas, "STARS: $starsCollected   \u2022   +$shownCoins \u20B9   \u2022   ${survivalTime.toInt()}s",
+            cx, statRect.top + statRect.height() * 0.82f,
+            (sw * 0.032f).coerceIn(18f, 32f), UITheme.CYAN, UITheme.OUTLINE_DARK, useDisplayFont = false
         )
 
-        // Menu button (gray)
-        Renderer.drawButton(
-            canvas, menuButtonRect, "MENU",
-            color = 0xFF78909C,
-            textColor = 0xFFFFFFFF
-        )
+        // 4. Prominent Tactile 3D Buttons
+        val btnW = cardW * 0.84f
+        val btnH = (cardH * 0.13f).coerceIn(82f, 134f)
+        val retryTop = cardTop + cardH * 0.65f
+        retryButtonRect.set(cx - btnW * 0.5f, retryTop, cx + btnW * 0.5f, retryTop + btnH)
+
+        val menuTop = retryTop + btnH + cardH * 0.04f
+        val menuH = (cardH * 0.105f).coerceIn(70f, 112f)
+        menuButtonRect.set(cx - btnW * 0.5f, menuTop, cx + btnW * 0.5f, menuTop + menuH)
+
+        val retryPulse = 1f + 0.022f * sin(animTimer * 4.5f)
+        GameUIHelper.draw3DButton(canvas, retryButtonRect, "PLAY AGAIN", UITheme.BTN_PLAY_GREEN, retryBtnState, pulseScale = retryPulse)
+        GameUIHelper.draw3DButton(canvas, menuButtonRect, "HOME", UITheme.BTN_SLATE, menuBtnState)
+
+        confetti.render(canvas)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN && layoutDone) {
-            val x = event.x
-            val y = event.y
-
-            if (retryButtonRect.contains(x, y)) {
-                surfaceView.setScreen(GameScreen(surfaceView))
-                return true
-            }
-
-            if (menuButtonRect.contains(x, y)) {
-                surfaceView.setScreen(MenuScreen(surfaceView))
-                return true
-            }
+        if (retryBtnState.handleTouch(event, retryButtonRect)) {
+            val lvl = if (GameData.isLevelMode) LevelManager.getLevel(GameData.selectedLevel) else null
+            surfaceView.setScreen(GameScreen(surfaceView, lvl))
+            return true
         }
+        if (menuBtnState.handleTouch(event, menuButtonRect)) {
+            surfaceView.setScreen(MenuScreen(surfaceView))
+            return true
+        }
+        return event.actionMasked == MotionEvent.ACTION_DOWN
+    }
+
+    override fun onBackPressed(): Boolean {
+        surfaceView.setScreen(MenuScreen(surfaceView))
         return true
     }
 }

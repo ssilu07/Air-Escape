@@ -37,13 +37,25 @@ class EntityManager {
     // ── Level Campaign Mode ──────────────────────────────────────────
     var isLevelMode: Boolean = true
     var levelConfig: com.royals.airescape.level.LevelConfig? = null
+    var corridorWall: com.royals.airescape.level.CorridorWall? = null
     val airMines: MutableList<com.royals.airescape.level.AirMine> = mutableListOf()
     val laserGates: MutableList<com.royals.airescape.level.LaserGate> = mutableListOf()
+    val rotatingLasers: MutableList<com.royals.airescape.level.RotatingLaser> = mutableListOf()
+    val wallTurrets: MutableList<com.royals.airescape.level.WallTurret> = mutableListOf()
+    val turretShots: MutableList<com.royals.airescape.level.TurretShot> = mutableListOf()
+    val windZones: MutableList<com.royals.airescape.level.WindZone> = mutableListOf()
     val lightningHazards: MutableList<com.royals.airescape.level.LightningHazard> = mutableListOf()
     var finishLine: com.royals.airescape.level.FinishLine? = null
     var levelWon: Boolean = false
     var levelProgress: Float = 0f
     var playerHitTaken: Boolean = false
+    /** Non-zero when player is currently inside a crosswind gust zone. */
+    var activeWindForceX: Float = 0f
+        private set
+    private var wallHitCooldown: Float = 0f
+    private var hitInvulnTimer: Float = 0f
+    private var levelBossSpawned: Boolean = false
+    private var levelBossDefeated: Boolean = false
 
 
     /** Bullet bitmap to apply to spawned missiles (homing). */
@@ -161,8 +173,18 @@ class EntityManager {
         floatingTexts.clear()
         airMines.clear()
         laserGates.clear()
+        rotatingLasers.clear()
+        wallTurrets.clear()
+        turretShots.clear()
+        windZones.clear()
         lightningHazards.clear()
+        corridorWall = null
         finishLine = null
+        activeWindForceX = 0f
+        wallHitCooldown = 0f
+        hitInvulnTimer = 0f
+        levelBossSpawned = false
+        levelBossDefeated = false
 
 
         // Reset score / timers
@@ -209,82 +231,269 @@ class EntityManager {
     private fun setupLevelEntities(config: com.royals.airescape.level.LevelConfig) {
         val dist = config.targetDistance
         val halfW = config.corridorWidth / 2f
+        val archetype = config.archetype
+        val biome = config.biome
+        val levelRng = Random(config.levelNumber * 7919 + 42)
 
-        // Finish Line at destination (straight ahead, negative Y)
+        // 1. Flight Corridor Walls (unique visual architecture & accent per level 1-100!)
+        val wall = com.royals.airescape.level.CorridorWall(
+            targetDistance = dist,
+            corridorWidth = config.corridorWidth,
+            curveAmplitude = config.corridorCurveAmplitude,
+            curveFreq = config.corridorCurveFreq,
+            accentColor = biome.wallAccentColor,
+            zoneColor = biome.wallZoneColor,
+            wallPattern = biome.wallPattern
+        )
+        corridorWall = wall
+
+        // 2. Finish Line / Carrier Deck at destination (locked until boss dies on Boss levels)
         finishLine = com.royals.airescape.level.FinishLine(
             yPosition = -dist,
-            corridorWidth = config.corridorWidth
-        )
+            corridorWidth = config.corridorWidth,
+            centerX = wall.getCenterX(-dist)
+        ).apply {
+            isLocked = config.hasBoss
+        }
 
-        // Air Mines
+        // Track laser Y positions so mines don't stack right on top of a laser gap
+        val laserYPositions = mutableListOf<Float>()
+
+        // 3. Full-Width Laser Gates (seeded per-level so gap positions & modes are never predictable!)
+        laserGates.clear()
+        if (config.laserGatesCount > 0) {
+            val usableDist = (dist - 1500f).coerceAtLeast(1000f)
+            val gateSpacing = usableDist / config.laserGatesCount
+            val baseGapW = (config.corridorWidth * 0.27f).coerceIn(250f, 360f)
+            var lastGapFrac = 0.5f
+
+            for (i in 0 until config.laserGatesCount) {
+                val jitterY = (levelRng.nextFloat() - 0.5f) * (gateSpacing * 0.16f)
+                val gy = -950f - i * gateSpacing + jitterY
+                laserYPositions.add(gy)
+                val leftX = wall.getLeftX(gy)
+                val rightX = wall.getRightX(gy)
+
+                val mode = when (archetype) {
+                    com.royals.airescape.level.LevelArchetype.OPEN_RUN ->
+                        com.royals.airescape.level.LaserGateMode.STATIC_GAP
+                    com.royals.airescape.level.LevelArchetype.SLALOM_GATES ->
+                        if (levelRng.nextFloat() < 0.38f) com.royals.airescape.level.LaserGateMode.SLIDING_GAP
+                        else com.royals.airescape.level.LaserGateMode.STATIC_GAP
+                    com.royals.airescape.level.LevelArchetype.LASER_LABYRINTH ->
+                        when (levelRng.nextInt(3)) {
+                            0 -> com.royals.airescape.level.LaserGateMode.CLOSING_DOORS
+                            1 -> com.royals.airescape.level.LaserGateMode.SLIDING_GAP
+                            else -> com.royals.airescape.level.LaserGateMode.PULSING_FULL
+                        }
+                    com.royals.airescape.level.LevelArchetype.BOSS_ARENA ->
+                        if (levelRng.nextBoolean()) com.royals.airescape.level.LaserGateMode.SLIDING_GAP
+                        else com.royals.airescape.level.LaserGateMode.CLOSING_DOORS
+                    else ->
+                        when (levelRng.nextInt(3)) {
+                            0 -> com.royals.airescape.level.LaserGateMode.STATIC_GAP
+                            1 -> com.royals.airescape.level.LaserGateMode.SLIDING_GAP
+                            else -> com.royals.airescape.level.LaserGateMode.CLOSING_DOORS
+                        }
+                }
+
+                // Pick a gap position meaningfully different from previous gate so it forces steering
+                var gapFrac = 0.20f + levelRng.nextFloat() * 0.60f
+                if (kotlin.math.abs(gapFrac - lastGapFrac) < 0.22f) {
+                    gapFrac = if (lastGapFrac > 0.5f) 0.22f + levelRng.nextFloat() * 0.18f else 0.62f + levelRng.nextFloat() * 0.18f
+                }
+                lastGapFrac = gapFrac
+                val gapW = if (archetype == com.royals.airescape.level.LevelArchetype.OPEN_RUN) 380f else baseGapW
+
+                laserGates.add(
+                    com.royals.airescape.level.LaserGate(
+                        yPosition = gy,
+                        xStart = leftX,
+                        xEnd = rightX,
+                        mode = mode,
+                        cyclePeriod = 3.2f + levelRng.nextFloat() * 1.4f,
+                        activeRatio = 0.58f,
+                        gapCenterFraction = gapFrac,
+                        gapWidth = gapW,
+                        slideSpeed = 0.78f + levelRng.nextFloat() * 0.55f,
+                        phaseOffset = levelRng.nextFloat() * 4.5f,
+                        beamColor = biome.laserColor
+                    )
+                )
+            }
+        }
+
+        // 4. Rotating Laser Turrets (2, 3, or 4 sweeping arms — seeded positions & spin)
+        rotatingLasers.clear()
+        if (config.rotatingLasersCount > 0) {
+            val usableDist = (dist - 1800f).coerceAtLeast(1000f)
+            val rotSpacing = usableDist / config.rotatingLasersCount
+            val armLen = (config.corridorWidth * 0.24f).coerceIn(210f, 320f)
+            for (i in 0 until config.rotatingLasersCount) {
+                val ry = -1320f - i * rotSpacing + (levelRng.nextFloat() - 0.5f) * 180f
+                val cx = wall.getCenterX(ry)
+                val offset = (levelRng.nextFloat() - 0.5f) * (halfW * 0.48f)
+                val arms = when {
+                    config.levelNumber >= 18 && levelRng.nextFloat() < 0.45f -> 4
+                    config.levelNumber >= 8 && levelRng.nextFloat() < 0.50f -> 3
+                    else -> 2
+                }
+                val dir = if (levelRng.nextBoolean()) 1f else -1f
+                rotatingLasers.add(
+                    com.royals.airescape.level.RotatingLaser(
+                        centerPos = Vector2(cx + offset, ry),
+                        armLength = armLen,
+                        armCount = arms,
+                        angularSpeed = dir * (0.95f + levelRng.nextFloat() * 0.40f + (config.levelNumber * 0.003f).coerceAtMost(0.45f)),
+                        initialAngle = levelRng.nextFloat() * 6.28f,
+                        beamColor = biome.laserColor
+                    )
+                )
+            }
+        }
+
+        // 5. Wall-Mounted Plasma Defense Turrets (seeded left/right wall ambush placement)
+        wallTurrets.clear()
+        turretShots.clear()
+        if (config.wallTurretsCount > 0) {
+            val usableDist = (dist - 1500f).coerceAtLeast(900f)
+            val tSpacing = usableDist / config.wallTurretsCount
+            for (i in 0 until config.wallTurretsCount) {
+                val ty = -1020f - i * tSpacing + (levelRng.nextFloat() - 0.5f) * 140f
+                val onLeft = levelRng.nextBoolean()
+                val tx = if (onLeft) wall.getLeftX(ty) + 26f else wall.getRightX(ty) - 26f
+                wallTurrets.add(
+                    com.royals.airescape.level.WallTurret(
+                        pos = Vector2(tx, ty),
+                        isLeftWall = onLeft,
+                        fireInterval = (2.55f - config.levelNumber * 0.005f).coerceIn(1.50f, 2.55f)
+                    )
+                )
+            }
+        }
+
+        // 6. Crosswind / Turbulence Zones (Storm Surge levels)
+        windZones.clear()
+        if (config.hasWindZones) {
+            val zoneCount = (dist / 2100f).toInt().coerceIn(2, 8)
+            val zSpacing = (dist - 1400f) / zoneCount
+            for (i in 0 until zoneCount) {
+                val zBottom = -950f - i * zSpacing
+                val zTop = zBottom - 680f
+                val dir = if (i % 2 == 0) 1f else -1f
+                val strength = (210f + (config.levelNumber * 1.5f).coerceAtMost(110f)) * dir
+                windZones.add(
+                    com.royals.airescape.level.WindZone(
+                        yTop = zTop,
+                        yBottom = zBottom,
+                        corridorWall = wall,
+                        forceX = strength
+                    )
+                )
+            }
+        }
+
+        // 7. Air Mines: Structured Formations (Orbiting Rings & V-Chevrons) + Loose Mines
         airMines.clear()
+        stars.clear()
+
+        if (config.mineFormationsCount > 0) {
+            val usableDist = (dist - 1600f).coerceAtLeast(1000f)
+            val fSpacing = usableDist / config.mineFormationsCount
+            for (i in 0 until config.mineFormationsCount) {
+                val fy = -1050f - i * fSpacing
+                val cx = wall.getCenterX(fy)
+                if (i % 2 == 0) {
+                    // Orbiting Mine Ring with a golden bonus star in the center!
+                    val ringCenter = Vector2(cx + (if (i % 4 == 0) -halfW * 0.16f else halfW * 0.16f), fy)
+                    val ringRadius = 165f
+                    val count = 4 + (if (config.levelNumber >= 8) 1 else 0)
+                    val orbitSpd = (if (i % 4 == 0) 1.15f else -1.15f)
+                    for (k in 0 until count) {
+                        val a = (k * 2.0 * PI / count).toFloat()
+                        airMines.add(
+                            com.royals.airescape.level.AirMine(
+                                startPos = ringCenter,
+                                orbitCenter = ringCenter,
+                                orbitRadius = ringRadius,
+                                orbitSpeed = orbitSpd,
+                                initialOrbitAngle = a
+                            )
+                        )
+                    }
+                    stars.add(Star(ringCenter))
+                } else {
+                    // V-Chevron Mine Formation with clear left/right escape lanes
+                    val spreadX = (halfW * 0.44f).coerceAtMost(290f)
+                    val offsets = listOf(
+                        Vector2(0f, 0f),
+                        Vector2(-spreadX * 0.5f, -95f),
+                        Vector2(spreadX * 0.5f, -95f),
+                        Vector2(-spreadX, -190f),
+                        Vector2(spreadX, -190f)
+                    )
+                    for (off in offsets) {
+                        airMines.add(com.royals.airescape.level.AirMine(Vector2(cx + off.x, fy + off.y)))
+                    }
+                }
+            }
+        }
+
         if (config.airMinesCount > 0) {
             val mineSpacing = (dist - 1200f) / config.airMinesCount
             for (i in 0 until config.airMinesCount) {
-                val my = -700f - i * mineSpacing + (Random.nextFloat() - 0.5f) * (mineSpacing * 0.4f)
-                val mx = (Random.nextFloat() - 0.5f) * (halfW * 1.3f)
+                var my = -720f - i * mineSpacing + (Random.nextFloat() - 0.5f) * (mineSpacing * 0.35f)
+                // Avoid stacking directly on top of a laser gate
+                if (laserYPositions.any { kotlin.math.abs(it - my) < 150f }) {
+                    my -= 180f
+                }
+                val cx = wall.getCenterX(my)
+                val mx = cx + (Random.nextFloat() - 0.5f) * (halfW * 1.45f)
                 airMines.add(com.royals.airescape.level.AirMine(Vector2(mx, my)))
             }
         }
 
-        // Laser Gates
-        laserGates.clear()
-        if (config.laserGatesCount > 0) {
-            val gateSpacing = (dist - 1600f) / config.laserGatesCount
-            for (i in 0 until config.laserGatesCount) {
-                val gy = -1100f - i * gateSpacing
-                val spanW = (halfW * 1.4f).coerceAtMost(1600f)
-                laserGates.add(
-                    com.royals.airescape.level.LaserGate(
-                        yPosition = gy,
-                        xStart = -spanW / 2f,
-                        xEnd = spanW / 2f,
-                        cyclePeriod = 3.6f + (i % 3) * 0.6f,
-                        activeRatio = 0.62f
-                    )
-                )
-            }
-        }
-
-        // Lightning Storms
+        // 8. Lightning Storms (aligned cleanly inside corridor)
         lightningHazards.clear()
         if (config.hasStorms) {
-            val stormCount = (dist / 2200f).toInt().coerceAtLeast(2)
-            val stormSpacing = dist / stormCount
+            val stormCount = (dist / 1850f).toInt().coerceAtLeast(3)
+            val stormSpacing = (dist - 1200f) / stormCount
             for (i in 0 until stormCount) {
-                val sy = -1000f - i * stormSpacing
-                val sx1 = (Random.nextFloat() - 0.5f) * halfW
-                val sx2 = (Random.nextFloat() - 0.5f) * halfW
+                val sy = -950f - i * stormSpacing
+                val cx = wall.getCenterX(sy)
+                val sx1 = cx + (Random.nextFloat() - 0.5f) * (halfW * 1.3f)
+                val sx2 = cx + (Random.nextFloat() - 0.5f) * (halfW * 1.3f)
                 lightningHazards.add(
                     com.royals.airescape.level.LightningHazard(
-                        xStart = sx1 - 300f,
-                        yStart = sy - 350f,
-                        xEnd = sx2 + 300f,
-                        yEnd = sy + 350f,
-                        strikeInterval = 4.2f + (i % 2) * 1.5f
+                        xStart = sx1 - 240f,
+                        yStart = sy - 300f,
+                        xEnd = sx2 + 240f,
+                        yEnd = sy + 300f,
+                        strikeInterval = 3.9f + (i % 3) * 1.1f
                     )
                 )
             }
         }
 
-        // Pre-scatter Stars along the corridor path
-        stars.clear()
+        // 9. Pre-scatter Stars along the curved corridor path
         val starCount = config.targetStars * 2
         val starSpacing = (dist - 600f) / starCount
         for (i in 0 until starCount) {
-            val sy = -300f - i * starSpacing
-            val sx = sin(i * 0.65f) * (halfW * 0.55f)
+            val sy = -320f - i * starSpacing
+            val cx = wall.getCenterX(sy)
+            val sx = cx + sin(i * 0.72f) * (halfW * 0.52f)
             stars.add(Star(Vector2(sx, sy)))
         }
 
-        // Pre-scatter Power-Ups
+        // 10. Pre-scatter Power-Ups along the corridor
         powerUps.clear()
-        val puCount = (dist / 2400f).toInt().coerceAtLeast(2)
+        val puCount = (dist / 2200f).toInt().coerceAtLeast(2)
         val types = com.royals.airescape.entity.PowerUpType.values()
         for (i in 0 until puCount) {
-            val py = -1400f - i * 2400f
-            val px = (Random.nextFloat() - 0.5f) * (halfW * 0.5f)
-            val type = types[i % types.size]
+            val py = -1350f - i * 2200f
+            val cx = wall.getCenterX(py)
+            val px = cx + (Random.nextFloat() - 0.5f) * (halfW * 0.6f)
+            val type = types[(i + config.levelNumber) % types.size]
             powerUps.add(PowerUp(Vector2(px, py), type))
         }
     }
@@ -366,7 +575,64 @@ class EntityManager {
 
         // ---- Entity updates ------------------------------------------
 
+        if (wallHitCooldown > 0f) wallHitCooldown = (wallHitCooldown - dt).coerceAtLeast(0f)
+        if (hitInvulnTimer > 0f) hitInvulnTimer = (hitInvulnTimer - dt).coerceAtLeast(0f)
+
         player.update(dt)
+
+        // Enforce Level Mode flight corridor walls & crosswinds (prevents side-cheating!)
+        activeWindForceX = 0f
+        if (isLevelMode && corridorWall != null) {
+            val wall = corridorWall!!
+            wall.update(dt)
+
+            // Apply crosswind push if player is inside any WindZone
+            for (wz in windZones) {
+                wz.update(dt)
+                if (wz.containsY(player.position.y)) {
+                    activeWindForceX = wz.forceX
+                    player.position = Vector2(player.position.x + wz.forceX * dt, player.position.y)
+                }
+            }
+
+            // Clamp player strictly inside Left/Right corridor energy walls
+            val minX = wall.getLeftX(player.position.y) + player.radius + 10f
+            val maxX = wall.getRightX(player.position.y) - player.radius - 10f
+            if (player.position.x < minX) {
+                player.position = Vector2(minX, player.position.y)
+                // Gently deflect heading upward/inward so the plane glides cleanly along the wall
+                if (kotlin.math.cos(player.angle) < 0f) {
+                    player.angle = (-PI / 2.0).toFloat() + 0.25f
+                }
+                if (wallHitCooldown <= 0f) {
+                    wallHitCooldown = 0.55f
+                    explosions.add(Explosion(Vector2(minX - player.radius, player.position.y), wall.accentColor))
+                    triggerShake(Constants.SHAKE_INTENSITY * 0.45f)
+                    floatingTexts.add(FloatingText(player.position, "CORRIDOR WALL!", wall.accentColor))
+                }
+            } else if (player.position.x > maxX) {
+                player.position = Vector2(maxX, player.position.y)
+                if (kotlin.math.cos(player.angle) > 0f) {
+                    player.angle = (-PI / 2.0).toFloat() - 0.25f
+                }
+                if (wallHitCooldown <= 0f) {
+                    wallHitCooldown = 0.55f
+                    explosions.add(Explosion(Vector2(maxX + player.radius, player.position.y), wall.accentColor))
+                    triggerShake(Constants.SHAKE_INTENSITY * 0.45f)
+                    floatingTexts.add(FloatingText(player.position, "CORRIDOR WALL!", wall.accentColor))
+                }
+            }
+
+            // Prevent flying past a boss-locked Finish Line until the Titan Boss is defeated
+            val fl = finishLine
+            if (fl != null && fl.isLocked && player.position.y < fl.yPosition + 130f) {
+                player.position = Vector2(player.position.x, fl.yPosition + 130f)
+                if (wallHitCooldown <= 0f) {
+                    wallHitCooldown = 1.2f
+                    floatingTexts.add(FloatingText(player.position, "DEFEAT TITAN BOSS FIRST!", 0xFFFF5252.toInt()))
+                }
+            }
+        }
 
         // Camera follows the player (player stays centered)
         cameraX = player.position.x - screenWidth / 2f
@@ -455,22 +721,29 @@ class EntityManager {
         }
 
         val entityMargin = screenWidth
-        stars.removeAll { s ->
-            !s.alive || (
-                s.position.x < cameraX - entityMargin ||
-                s.position.x > cameraX + screenWidth + entityMargin ||
-                s.position.y < cameraY - entityMargin ||
-                s.position.y > cameraY + screenHeight + entityMargin
-            )
-        }
+        if (isLevelMode) {
+            // In level mode, stars and power-ups are pre-placed ahead along the corridor;
+            // only remove collected ones or ones far behind the player.
+            stars.removeAll { s -> !s.alive || s.position.y > cameraY + screenHeight + entityMargin }
+            powerUps.removeAll { p -> !p.alive || p.position.y > cameraY + screenHeight + entityMargin }
+        } else {
+            stars.removeAll { s ->
+                !s.alive || (
+                    s.position.x < cameraX - entityMargin ||
+                    s.position.x > cameraX + screenWidth + entityMargin ||
+                    s.position.y < cameraY - entityMargin ||
+                    s.position.y > cameraY + screenHeight + entityMargin
+                )
+            }
 
-        powerUps.removeAll { p ->
-            !p.alive || (
-                p.position.x < cameraX - entityMargin ||
-                p.position.x > cameraX + screenWidth + entityMargin ||
-                p.position.y < cameraY - entityMargin ||
-                p.position.y > cameraY + screenHeight + entityMargin
-            )
+            powerUps.removeAll { p ->
+                !p.alive || (
+                    p.position.x < cameraX - entityMargin ||
+                    p.position.x > cameraX + screenWidth + entityMargin ||
+                    p.position.y < cameraY - entityMargin ||
+                    p.position.y > cameraY + screenHeight + entityMargin
+                )
+            }
         }
 
         bosses.removeAll { !it.alive }
@@ -485,13 +758,14 @@ class EntityManager {
             if (!ft.alive) ftIter.remove()
         }
 
-        // ---- Screen shake update ------------------------------------
+        // ---- Trauma-based quadratic screen shake (smooth summed sines, zero buzz) ----
 
         if (shakeTimer > 0f) {
-            shakeTimer -= dt
-            val t = (shakeTimer / Constants.SHAKE_DURATION).coerceIn(0f, 1f)
-            shakeOffsetX = (Random.nextFloat() * 2f - 1f) * shakeIntensity * t
-            shakeOffsetY = (Random.nextFloat() * 2f - 1f) * shakeIntensity * t
+            shakeTimer = (shakeTimer - dt * 2.2f).coerceAtLeast(0f) // trauma decays smoothly 1 -> 0
+            val traumaSq = shakeTimer * shakeTimer
+            val phase = survivalTime * 34f
+            shakeOffsetX = shakeIntensity * traumaSq * (sin(phase * 1.7f) + 0.4f * sin(phase * 3.1f))
+            shakeOffsetY = shakeIntensity * traumaSq * (sin(phase * 2.3f) + 0.4f * sin(phase * 2.9f))
         } else {
             shakeOffsetX = 0f
             shakeOffsetY = 0f
@@ -513,11 +787,16 @@ class EntityManager {
     // ── Render ─────────────────────────────────────────────────────
 
     fun render(canvas: Canvas) {
-        // In level mode, render finish line and ground/air hazards first
+        // In level mode, render corridor walls, wind zones, finish line, and all level hazards first
         if (isLevelMode) {
+            corridorWall?.render(canvas, cameraX, cameraY, screenWidth, screenHeight)
+            for (wz in windZones) wz.render(canvas)
             finishLine?.render(canvas)
             for (gate in laserGates) gate.render(canvas)
+            for (rot in rotatingLasers) rot.render(canvas)
             for (hz in lightningHazards) hz.render(canvas)
+            for (turret in wallTurrets) turret.render(canvas)
+            for (shot in turretShots) shot.render(canvas)
             for (mine in airMines) mine.render(canvas)
         }
 
@@ -607,7 +886,58 @@ class EntityManager {
             }
         }
 
-        // 3. Lightning Hazards
+        // 3. Rotating Laser Turrets
+        for (rot in rotatingLasers) {
+            rot.update(dt)
+            if (rot.checkCollision(player.position, player.radius)) {
+                damagePlayer()
+            }
+        }
+
+        // 4. Wall Turrets & Plasma Shots
+        val turretIter = wallTurrets.iterator()
+        while (turretIter.hasNext()) {
+            val turret = turretIter.next()
+            if (!turret.alive) {
+                turretIter.remove()
+                continue
+            }
+            val newShot = turret.updateWithPlayer(dt, player.position)
+            if (newShot != null && !levelWon && !gameOver) {
+                turretShots.add(newShot)
+                SoundManager.playBulletFire()
+            }
+            // Player bullets can destroy wall turrets for +150 score!
+            for (b in playerBullets) {
+                if (b.alive && CollisionUtil.circleCircle(b.position, b.radius, turret.position, turret.radius)) {
+                    b.alive = false
+                    turret.alive = false
+                    explosions.add(Explosion(turret.position, 0xFFD500F9.toInt()))
+                    SoundManager.playExplosion()
+                    score += 150
+                    floatingTexts.add(FloatingText(turret.position, "+150 TURRET!", 0xFFD500F9.toInt()))
+                    break
+                }
+            }
+        }
+
+        val shotIter = turretShots.iterator()
+        while (shotIter.hasNext()) {
+            val shot = shotIter.next()
+            shot.update(dt)
+            if (!shot.alive) {
+                shotIter.remove()
+                continue
+            }
+            if (CollisionUtil.circleCircle(player.position, player.radius, shot.position, shot.radius)) {
+                shot.alive = false
+                explosions.add(Explosion(shot.position, 0xFFD500F9.toInt()))
+                damagePlayer()
+                shotIter.remove()
+            }
+        }
+
+        // 5. Lightning Hazards
         for (hz in lightningHazards) {
             hz.update(dt)
             if (hz.checkCollision(player.position, player.radius)) {
@@ -615,22 +945,26 @@ class EntityManager {
             }
         }
 
-        // 4. Milestone Boss spawn at 75% progress
-        if (cfg.hasBoss && levelProgress >= 0.75f && !bossAlive && bosses.isEmpty() && !levelWon && !gameOver) {
+        // 6. Milestone Boss spawn at 72% progress (only once per level!)
+        if (cfg.hasBoss && !levelBossSpawned && levelProgress >= 0.72f && !levelWon && !gameOver) {
+            levelBossSpawned = true
             spawnBoss()
+            floatingTexts.add(FloatingText(player.position, "TITAN BOSS INCOMING!", 0xFFFF1744.toInt()))
         }
     }
 
     fun damagePlayer() {
-        if (gameOver || levelWon) return
+        if (gameOver || levelWon || hitInvulnTimer > 0f) return
         playerHitTaken = true
         if (player.shieldActive) {
             player.deactivateShield()
+            hitInvulnTimer = 0.9f
             SoundManager.playShieldHit()
             triggerShake(Constants.SHAKE_INTENSITY)
             floatingTexts.add(FloatingText(player.position, "SHIELD BROKEN!", Constants.SHIELD_COLOR.toInt()))
         } else if (player.extraLifeAvailable) {
             player.extraLifeAvailable = false
+            hitInvulnTimer = 1.1f
             SoundManager.playShieldHit()
             triggerShake(Constants.SHAKE_INTENSITY)
             floatingTexts.add(FloatingText(player.position, "EXTRA LIFE USED!", 0xFF00E676.toInt()))
@@ -1119,6 +1453,13 @@ class EntityManager {
                 explosions.add(Explosion(m.position, Constants.MISSILE_COLOR.toInt()))
             }
         }
+
+        // Unlock Boss-locked Extraction Deck in Level Mode!
+        if (isLevelMode && !levelBossDefeated) {
+            levelBossDefeated = true
+            finishLine?.isLocked = false
+            floatingTexts.add(FloatingText(player.position, "EXTRACTION UNLOCKED!", 0xFF00E676.toInt()))
+        }
     }
 
     // ── Streak helpers ──────────────────────────────────────────────
@@ -1135,11 +1476,12 @@ class EntityManager {
         }
     }
 
-    // ── Screen shake ────────────────────────────────────────────────
+    // ── Trauma-based Screen Shake (hits accumulate trauma up to 1.0) ─
 
     fun triggerShake(intensity: Float = Constants.SHAKE_INTENSITY) {
-        shakeTimer = Constants.SHAKE_DURATION
-        shakeIntensity = intensity
+        val addTrauma = (intensity / Constants.SHAKE_INTENSITY_STRONG).coerceIn(0.35f, 1.0f)
+        shakeTimer = (shakeTimer + addTrauma).coerceAtMost(1.0f)
+        shakeIntensity = maxOf(shakeIntensity, intensity)
     }
 
     // ── Sparkle burst (star collect) ────────────────────────────────

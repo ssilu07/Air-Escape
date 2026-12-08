@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en-us">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>AirEscape 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 25%, #0c2348 0%, #050c1c 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: system-ui, -apple-system, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #phone-frame {
+      position: relative;
+      height: min(100dvh, calc(100vw * 16 / 9));
+      width: min(100vw, calc(100dvh * 9 / 16));
+      background: #06142e;
+      overflow: hidden;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.72), 0 0 0 2px rgba(0, 200, 255, 0.25);
+      border-radius: 18px;
+    }
+    @media (max-aspect-ratio: 3/4) {
+      #phone-frame {
+        width: 100vw;
+        height: 100dvh;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+    #unity-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      background: #06142e;
+    }
+    #unity-loading {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: linear-gradient(180deg, #07193a 0%, #0b2d5c 100%);
+      color: #fff;
+      z-index: 5;
+    }
+    #unity-loading h1 {
+      font-size: 28px;
+      letter-spacing: 2px;
+      text-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
+    }
+    #progress-track {
+      width: 68%;
+      height: 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 2px solid rgba(0, 200, 255, 0.55);
+      overflow: hidden;
+    }
+    #progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #00c8ff, #1ee868);
+      transition: width 0.12s ease;
+    }
+  </style>
+</head>
+<body>
+  <div id="phone-frame">
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+    <div id="unity-loading">
+      <h1>AIR ESCAPE 3D</h1>
+      <div id="progress-track"><div id="progress-fill"></div></div>
+    </div>
+  </div>
+  <script>
+    const canvas = document.querySelector("#unity-canvas");
+    const loading = document.querySelector("#unity-loading");
+    const fill = document.querySelector("#progress-fill");
+    const frame = document.querySelector("#phone-frame");
+
+    function syncCanvasSize() {
+      const rect = frame.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(320, Math.round(rect.width * dpr));
+      canvas.height = Math.max(480, Math.round(rect.height * dpr));
+    }
+    syncCanvasSize();
+    window.addEventListener("resize", syncCanvasSize);
+
+    const buildUrl = "Build";
+    const config = {
+      arguments: [],
+      dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+      frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+      codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+      streamingAssetsUrl: "StreamingAssets",
+      companyName: "{{{ COMPANY_NAME }}}",
+      productName: "{{{ PRODUCT_NAME }}}",
+      productVersion: "{{{ PRODUCT_VERSION }}}",
+      matchWebGLToCanvasSize: true
+    };
+
+    const script = document.createElement("script");
+    script.src = buildUrl + "/{{{ LOADER_FILENAME }}}";
+    script.onload = () => {
+      createUnityInstance(canvas, config, (p) => {
+        fill.style.width = Math.round(p * 100) + "%";
+      }).then(() => {
+        loading.style.display = "none";
+      }).catch((err) => {
+        console.error(err);
+      });
+    };
+    document.body.appendChild(script);
+  </script>
+</body>
+</html>

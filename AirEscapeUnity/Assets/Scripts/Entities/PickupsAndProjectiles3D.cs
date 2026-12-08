@@ -29,9 +29,9 @@ namespace AirEscape.Entities
             _visual = new GameObject("VisualRoot").transform;
             _visual.SetParent(transform, false);
 
-            var mat = VisualFactory3D.CreateLitMaterial(Palette.StarGold, 0.4f, 0.85f, Palette.StarGold, 1.8f);
-            VisualFactory3D.CreatePart(PrimitiveType.Cube, "StarA", _visual, Vector3.zero, new Vector3(45f, 45f, 0f), Vector3.one * 1.15f, mat);
-            VisualFactory3D.CreatePart(PrimitiveType.Cube, "StarB", _visual, Vector3.zero, new Vector3(0f, 45f, 45f), Vector3.one * 1.15f, mat);
+            var mat = VisualFactory3D.CreateLitMaterial(Palette.StarGold, 0.55f, 0.88f, Palette.StarGold, 1.6f);
+            var starMesh = ProceduralMeshBuilder.BuildStar3D();
+            VisualFactory3D.CreateMeshPart(starMesh, "StarMesh", _visual, Vector3.zero, new Vector3(12f, 0f, 0f), Vector3.one * 1.45f, mat);
         }
 
         public void Tick(float dt)

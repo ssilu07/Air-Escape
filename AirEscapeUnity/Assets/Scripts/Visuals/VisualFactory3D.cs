@@ -87,6 +87,25 @@ namespace AirEscape.Visuals
             return mat;
         }
 
+        public static Material CreateUnlitTextured(Texture2D tex, Color? tint = null, Vector2? tiling = null)
+        {
+            var mat = new Material(GetUnlitTemplate());
+            Color c = tint ?? Color.white;
+            mat.SetColor("_BaseColor", c);
+            mat.color = c;
+            if (tex != null)
+            {
+                mat.SetTexture("_BaseMap", tex);
+                mat.mainTexture = tex;
+            }
+            if (tiling.HasValue)
+            {
+                mat.SetTextureScale("_BaseMap", tiling.Value);
+                mat.mainTextureScale = tiling.Value;
+            }
+            return mat;
+        }
+
         public static GameObject CreateMeshPart(Mesh mesh, string name, Transform parent, Vector3 localPos, Vector3 localEuler, Vector3 localScale, Material mat)
         {
             var go = new GameObject(name);
@@ -115,20 +134,24 @@ namespace AirEscape.Visuals
         {
             var root = new GameObject("VisualRoot").transform;
             root.SetParent(parent, false);
-            root.localScale = Vector3.one * 0.72f; // Sized crisply for 3D flight readability
+            root.localScale = Vector3.one * 0.92f; // Heroic behind-the-jet chase silhouette
 
             var panelTex = ProceduralMeshBuilder.GetJetPanelTexture();
-            Color hullTint = Color.Lerp(new Color(0.85f, 0.90f, 0.95f), cfg.ColorPrimary, 0.25f);
-            var matAirframe = CreateLitMaterial(hullTint, 0.62f, 0.68f, null, 0f, panelTex);
-            var matStealthDark = CreateLitMaterial(Palette.Hex(0x1E293B), 0.72f, 0.60f);
-            var matAccent = CreateLitMaterial(cfg.ColorPrimary, 0.45f, 0.80f, cfg.ColorPrimary, 0.35f);
-            var matRadome = CreateLitMaterial(Palette.Hex(0x0F172A), 0.25f, 0.45f);
-            var matNozzle = CreateLitMaterial(Palette.Hex(0x334155), 0.92f, 0.75f);
-            var matGoldGlass = CreateTransparentMaterial(Palette.Hex(0xF59E0B), 0.78f, Palette.Hex(0xF59E0B), 0.45f);
-            var matTitanium = CreateLitMaterial(Palette.Hex(0x94A3B8), 0.85f, 0.75f);
-            var matGlowOrange = CreateUnlitEmissive(Palette.Hex(0xFF6D00), 2.4f);
-            var matGlowCyan = CreateUnlitEmissive(Palette.Hex(0x38BDF8), 2.2f);
-            var matGlowCore = CreateUnlitEmissive(Palette.Hex(0xFFEDD5), 2.8f);
+            // Bright aerospace white-silver upper airframe matching reference jets
+            Color hullTint = cfg.Id == 0
+                ? new Color(0.97f, 0.98f, 1.0f)
+                : Color.Lerp(new Color(0.93f, 0.95f, 0.99f), cfg.ColorPrimary, 0.24f);
+            var matAirframe = CreateLitMaterial(hullTint, 0.42f, 0.74f, hullTint, 0.14f, panelTex);
+            var matStealthDark = CreateLitMaterial(Palette.Hex(0x182235), 0.72f, 0.65f);
+            var matAccent = CreateLitMaterial(cfg.Id == 0 ? Palette.Hex(0x00A8FF) : cfg.ColorPrimary, 0.45f, 0.80f, cfg.Id == 0 ? Palette.Hex(0x00B8FF) : cfg.ColorPrimary, 0.65f);
+            var matGoldTip = CreateLitMaterial(Palette.Hex(0xFFD000), 0.45f, 0.78f, Palette.Hex(0xFFAB00), 0.35f);
+            var matRadome = CreateLitMaterial(Palette.Hex(0x0F172A), 0.30f, 0.55f);
+            var matNozzle = CreateLitMaterial(Palette.Hex(0x283548), 0.92f, 0.78f);
+            var matCanopyGlass = CreateTransparentMaterial(Palette.Hex(0x0E3B66), 0.82f, Palette.Hex(0x38BDF8), 0.55f);
+            var matTitanium = CreateLitMaterial(Palette.Hex(0xCBD5E1), 0.85f, 0.78f);
+            var matGlowBlue = CreateUnlitEmissive(Palette.Hex(0x00A8FF), 2.8f);
+            var matGlowCyan = CreateUnlitEmissive(Palette.Hex(0x40F4FF), 3.0f);
+            var matGlowCore = CreateUnlitEmissive(Palette.Hex(0xE0FCFF), 3.2f);
             var matGlowRed = CreateUnlitEmissive(Palette.MissileRed, 2.2f);
             var matGlowGreen = CreateUnlitEmissive(Palette.PlayerDefault, 2.2f);
 
@@ -161,13 +184,13 @@ namespace AirEscape.Visuals
             CreatePart(PrimitiveType.Cube, "IntakeL", root, new Vector3(-0.52f, -0.04f, 0.14f), new Vector3(0f, 5f, 0f), new Vector3(0.34f, 0.24f, 1.48f), matStealthDark);
             CreatePart(PrimitiveType.Cube, "IntakeR", root, new Vector3(0.52f, -0.04f, 0.14f), new Vector3(0f, -5f, 0f), new Vector3(0.34f, 0.24f, 1.48f), matStealthDark);
 
-            // 2. Cockpit Interior + Gold-Iridium Stealth Canopy + HUD
+            // 2. Cockpit Interior + Glossy Cobalt Stealth Canopy + HUD
             CreatePart(PrimitiveType.Cube, "CockpitTub", root, new Vector3(0f, 0.16f, 0.88f), Vector3.zero, new Vector3(0.34f, 0.14f, 1.0f), matRadome);
             CreatePart(PrimitiveType.Sphere, "PilotHelmet", root, new Vector3(0f, 0.34f, 0.68f), Vector3.zero, Vector3.one * 0.18f, matTitanium);
-            CreatePart(PrimitiveType.Cube, "HudCombiner", root, new Vector3(0f, 0.31f, 1.22f), new Vector3(-30f, 0f, 0f), new Vector3(0.14f, 0.12f, 0.02f), matGlowGreen);
-            CreatePart(PrimitiveType.Sphere, "CanopyGold", root, new Vector3(0f, 0.26f, 0.84f), Vector3.zero, new Vector3(0.48f, 0.38f, 1.38f), matGoldGlass);
+            CreatePart(PrimitiveType.Cube, "HudCombiner", root, new Vector3(0f, 0.31f, 1.22f), new Vector3(-30f, 0f, 0f), new Vector3(0.14f, 0.12f, 0.02f), matGlowCyan);
+            CreatePart(PrimitiveType.Sphere, "CanopyGlass", root, new Vector3(0f, 0.27f, 0.84f), Vector3.zero, new Vector3(0.50f, 0.40f, 1.42f), matCanopyGlass);
 
-            // 3. Swept Airfoil Delta Wings + Squadron Stripes + Forward Canards
+            // 3. Swept Airfoil Delta Wings + Neon Blue Leading Stripes + Gold Wingtips
             var wingRMesh = ProceduralMeshBuilder.BuildExtrudedWingXZ("Jet_WingR", new[]
             {
                 new Vector2(0.40f,  0.65f),
@@ -178,9 +201,12 @@ namespace AirEscape.Visuals
             CreateMeshPart(wingRMesh, "WingR", root, new Vector3(0f, -0.02f, 0f), Vector3.zero, Vector3.one, matAirframe);
             CreateMeshPart(wingRMesh, "WingL", root, new Vector3(0f, -0.02f, 0f), Vector3.zero, new Vector3(-1f, 1f, 1f), matAirframe);
 
-            // Squadron Accent Wing Stripes
-            CreatePart(PrimitiveType.Cube, "StripeL", root, new Vector3(-1.42f, 0.03f, -0.45f), new Vector3(0f, -25f, 0f), new Vector3(0.95f, 0.02f, 0.16f), matAccent);
-            CreatePart(PrimitiveType.Cube, "StripeR", root, new Vector3(1.42f, 0.03f, -0.45f), new Vector3(0f, 25f, 0f), new Vector3(0.95f, 0.02f, 0.16f), matAccent);
+            // Glowing Electric-Blue Leading-Edge & Squadron Wing Stripes
+            CreatePart(PrimitiveType.Cube, "StripeL", root, new Vector3(-1.42f, 0.035f, -0.32f), new Vector3(0f, -26f, 0f), new Vector3(1.55f, 0.03f, 0.14f), matGlowBlue);
+            CreatePart(PrimitiveType.Cube, "StripeR", root, new Vector3(1.42f, 0.035f, -0.32f), new Vector3(0f, 26f, 0f), new Vector3(1.55f, 0.03f, 0.14f), matGlowBlue);
+            // Gold wingtip caps (matching reference artwork!)
+            CreatePart(PrimitiveType.Cube, "TipCapL", root, new Vector3(-2.52f, 0.01f, -0.85f), Vector3.zero, new Vector3(0.30f, 0.095f, 0.48f), matGoldTip);
+            CreatePart(PrimitiveType.Cube, "TipCapR", root, new Vector3(2.52f, 0.01f, -0.85f), Vector3.zero, new Vector3(0.30f, 0.095f, 0.48f), matGoldTip);
 
             // Forward Maneuver Canards
             var canardMesh = ProceduralMeshBuilder.BuildExtrudedWingXZ("Jet_CanardR", new[]
@@ -223,27 +249,27 @@ namespace AirEscape.Visuals
             CreateMeshPart(stabMesh, "StabR", root, Vector3.zero, Vector3.zero, Vector3.one, matAirframe);
             CreateMeshPart(stabMesh, "StabL", root, Vector3.zero, Vector3.zero, new Vector3(-1f, 1f, 1f), matAirframe);
 
-            // 5. Twin Vectored-Thrust Nozzles (10 Titanium Petals Each + Dual Shock-Diamond Afterburner)
-            var plumeOuterMesh = ProceduralMeshBuilder.BuildConeZ("Jet_PlumeOuter", 0.14f, 0.90f, 14, false);
-            var plumeCoreMesh = ProceduralMeshBuilder.BuildConeZ("Jet_PlumeCore", 0.08f, 0.55f, 12, false);
+            // 5. Twin Vectored-Thrust Nozzles (10 Titanium Petals Each + Blazing Blue Afterburners)
+            var plumeOuterMesh = ProceduralMeshBuilder.BuildConeZ("Jet_PlumeOuterLong", 0.22f, 2.20f, 16, false);
+            var plumeCoreMesh = ProceduralMeshBuilder.BuildConeZ("Jet_PlumeCoreLong", 0.12f, 1.35f, 14, false);
             for (int side = -1; side <= 1; side += 2)
             {
                 var noz = new GameObject($"Nozzle_{(side < 0 ? "L" : "R")}").transform;
                 noz.SetParent(root, false);
                 noz.localPosition = new Vector3(side * 0.24f, -0.02f, -1.98f);
 
-                CreatePart(PrimitiveType.Cylinder, "Shroud", noz, Vector3.zero, new Vector3(90f, 0f, 0f), new Vector3(0.40f, 0.24f, 0.40f), matNozzle);
+                CreatePart(PrimitiveType.Cylinder, "Shroud", noz, Vector3.zero, new Vector3(90f, 0f, 0f), new Vector3(0.44f, 0.26f, 0.44f), matNozzle);
                 for (int p = 0; p < 10; p++)
                 {
                     float a = p * (360f / 10f);
                     float rad = a * Mathf.Deg2Rad;
                     CreatePart(PrimitiveType.Cube, $"Petal_{p}", noz,
-                        new Vector3(Mathf.Cos(rad) * 0.165f, Mathf.Sin(rad) * 0.165f, -0.18f),
-                        new Vector3(0f, 0f, a + 90f), new Vector3(0.07f, 0.022f, 0.32f), matNozzle);
+                        new Vector3(Mathf.Cos(rad) * 0.18f, Mathf.Sin(rad) * 0.18f, -0.18f),
+                        new Vector3(0f, 0f, a + 90f), new Vector3(0.07f, 0.022f, 0.34f), matNozzle);
                 }
-                CreatePart(PrimitiveType.Cylinder, "CoreGlow", noz, new Vector3(0f, 0f, -0.16f), new Vector3(90f, 0f, 0f), new Vector3(0.24f, 0.08f, 0.24f), matGlowOrange);
-                CreateMeshPart(plumeOuterMesh, "PlumeOuter", noz, new Vector3(0f, 0f, -0.68f), Vector3.zero, Vector3.one, matGlowCyan);
-                CreateMeshPart(plumeCoreMesh, "PlumeCore", noz, new Vector3(0f, 0f, -0.52f), Vector3.zero, Vector3.one, matGlowCore);
+                CreatePart(PrimitiveType.Cylinder, "CoreGlow", noz, new Vector3(0f, 0f, -0.18f), new Vector3(90f, 0f, 0f), new Vector3(0.32f, 0.09f, 0.32f), matGlowCyan);
+                CreateMeshPart(plumeOuterMesh, "PlumeOuter", noz, new Vector3(0f, 0f, -1.25f), Vector3.zero, Vector3.one, matGlowBlue);
+                CreateMeshPart(plumeCoreMesh, "PlumeCore", noz, new Vector3(0f, 0f, -0.82f), Vector3.zero, Vector3.one, matGlowCore);
             }
 
             if (cfg.HasGun)
@@ -262,7 +288,7 @@ namespace AirEscape.Visuals
         {
             var root = new GameObject("VisualRoot").transform;
             root.SetParent(parent, false);
-            float s = isClusterMini ? 0.55f : 0.85f;
+            float s = isClusterMini ? 0.72f : 1.18f;
             root.localScale = Vector3.one * s;
 
             var matDark = CreateLitMaterial(Palette.Hex(0x1E293B), 0.8f, 0.6f);
@@ -345,22 +371,84 @@ namespace AirEscape.Visuals
                     AddFins(2, -0.40f, 1.15f, matDark);
                     break;
                 }
-                default: // Homing (Red/White Heat-Seeker with IR Dome + Hazard Collar)
+                default: // Homing (Red/Silver Rocket with Glowing Thruster Flame matching reference artwork)
                 {
-                    var matRed = CreateLitMaterial(Palette.MissileRed, 0.45f, 0.78f, Palette.MissileRed, 0.35f);
+                    var matRed = CreateLitMaterial(Palette.MissileRed, 0.45f, 0.80f, Palette.MissileRed, 0.45f);
                     var matGlowR = CreateUnlitEmissive(Palette.MissileRed, 2.5f);
-                    var matGlowO = CreateUnlitEmissive(Palette.SpeedOrange, 2.5f);
-                    CreatePart(PrimitiveType.Cylinder, "Body", root, Vector3.zero, new Vector3(90f, 0f, 0f), new Vector3(0.48f, 2.15f, 0.48f), matWhite);
-                    CreatePart(PrimitiveType.Cylinder, "Hazard", root, new Vector3(0f, 0f, 0.62f), new Vector3(90f, 0f, 0f), new Vector3(0.51f, 0.24f, 0.51f), matHazard);
-                    var coneMesh = ProceduralMeshBuilder.BuildConeZ("Homing_Cone", 0.24f, 0.55f, 16, true);
-                    CreateMeshPart(coneMesh, "Cone", root, new Vector3(0f, 0f, 1.34f), Vector3.zero, Vector3.one, matRed);
-                    CreatePart(PrimitiveType.Sphere, "IRSeeker", root, new Vector3(0f, 0f, 1.62f), Vector3.zero, Vector3.one * 0.24f, matGlowR);
-                    AddFins(4, -0.58f, 1.0f, matRed);
-                    var flameMesh = ProceduralMeshBuilder.BuildConeZ("Homing_Flame", 0.16f, 0.65f, 12, false);
-                    CreateMeshPart(flameMesh, "Flame", root, new Vector3(0f, 0f, -1.48f), Vector3.zero, Vector3.one, matGlowO);
+                    var matGlowO = CreateUnlitEmissive(Palette.Hex(0xFF7B00), 2.8f);
+                    var matGlowY = CreateUnlitEmissive(Palette.Hex(0xFFE066), 3.0f);
+                    CreatePart(PrimitiveType.Cylinder, "Body", root, Vector3.zero, new Vector3(90f, 0f, 0f), new Vector3(0.54f, 2.15f, 0.54f), matWhite);
+                    CreatePart(PrimitiveType.Cylinder, "Band", root, new Vector3(0f, 0f, 0.65f), new Vector3(90f, 0f, 0f), new Vector3(0.57f, 0.22f, 0.57f), matRed);
+                    var coneMesh = ProceduralMeshBuilder.BuildConeZ("Homing_Cone", 0.27f, 0.65f, 16, true);
+                    CreateMeshPart(coneMesh, "Cone", root, new Vector3(0f, 0f, 1.38f), Vector3.zero, Vector3.one, matRed);
+                    CreatePart(PrimitiveType.Sphere, "IRSeeker", root, new Vector3(0f, 0f, 1.68f), Vector3.zero, Vector3.one * 0.24f, matGlowR);
+                    AddFins(4, -0.60f, 1.15f, matRed);
+                    CreatePart(PrimitiveType.Cylinder, "NozzleRing", root, new Vector3(0f, 0f, -1.12f), new Vector3(90f, 0f, 0f), new Vector3(0.42f, 0.16f, 0.42f), matDark);
+                    var flameMesh = ProceduralMeshBuilder.BuildConeZ("Homing_FlameBig", 0.24f, 1.25f, 14, false);
+                    CreateMeshPart(flameMesh, "Flame", root, new Vector3(0f, 0f, -1.78f), Vector3.zero, Vector3.one, matGlowO);
+                    var coreMesh = ProceduralMeshBuilder.BuildConeZ("Homing_FlameCore", 0.13f, 0.72f, 12, false);
+                    CreateMeshPart(coreMesh, "FlameCore", root, new Vector3(0f, 0f, -1.48f), Vector3.zero, Vector3.one, matGlowY);
                     break;
                 }
             }
+
+            return root;
+        }
+
+        /// <summary>
+        /// Builds a 3D Aircraft Carrier Flight Deck with catapult launch rails, runway stripes,
+        /// armored hull, and starboard control tower island for Menu, Hangar Orbit & Takeoff!
+        /// </summary>
+        public static Transform BuildCarrierDeckVisual(Transform parent)
+        {
+            var root = new GameObject("CarrierDeckVisual").transform;
+            root.SetParent(parent, false);
+
+            var matDeck = CreateLitMaterial(Palette.Hex(0x1E293B), 0.35f, 0.45f);
+            var matHull = CreateLitMaterial(Palette.Hex(0x0F172A), 0.65f, 0.55f);
+            var matSteel = CreateLitMaterial(Palette.Hex(0x475569), 0.72f, 0.62f);
+            var matStripe = CreateUnlitEmissive(Palette.Hex(0xFFC400), 1.85f);
+            var matCyanGlow = CreateUnlitEmissive(Palette.Hex(0x00D4FF), 2.3f);
+            var matRedGlow = CreateUnlitEmissive(Palette.MissileRed, 2.2f);
+            var matHazard = CreateLitMaterial(Color.white, 0.3f, 0.6f, null, 0f, ProceduralMeshBuilder.GetHazardStripeTexture());
+
+            // Main flight deck (top surface at y = -0.65 so jet sits cleanly right above it)
+            CreatePart(PrimitiveType.Cube, "FlightDeck", root, new Vector3(0f, -1.15f, 2f), Vector3.zero, new Vector3(13.5f, 1.0f, 36f), matDeck);
+            // Tapered bow ramp
+            CreatePart(PrimitiveType.Cube, "BowRamp", root, new Vector3(0f, -1.05f, 21.5f), new Vector3(-4f, 0f, 0f), new Vector3(9.5f, 0.9f, 5.5f), matDeck);
+            // Lower ship hull extending toward ocean
+            CreatePart(PrimitiveType.Cube, "LowerHull", root, new Vector3(0f, -5.5f, 1.5f), Vector3.zero, new Vector3(10.5f, 8.2f, 32f), matHull);
+
+            // Hazard rim & glowing runway edge beacons
+            CreatePart(PrimitiveType.Cube, "RimL", root, new Vector3(-6.7f, -0.62f, 2f), Vector3.zero, new Vector3(0.45f, 0.2f, 35.5f), matHazard);
+            CreatePart(PrimitiveType.Cube, "RimR", root, new Vector3(6.7f, -0.62f, 2f), Vector3.zero, new Vector3(0.45f, 0.2f, 35.5f), matHazard);
+
+            // Twin glowing cyan catapult launch rails down the center
+            CreatePart(PrimitiveType.Cube, "CatapultL", root, new Vector3(-1.35f, -0.62f, 4f), Vector3.zero, new Vector3(0.22f, 0.08f, 28f), matCyanGlow);
+            CreatePart(PrimitiveType.Cube, "CatapultR", root, new Vector3(1.35f, -0.62f, 4f), Vector3.zero, new Vector3(0.22f, 0.08f, 28f), matCyanGlow);
+
+            // Dashed yellow center runway dashes & deck edge lights
+            for (int i = -4; i <= 5; i++)
+            {
+                float z = i * 3.4f;
+                CreatePart(PrimitiveType.Cube, $"Dash_{i}", root, new Vector3(0f, -0.62f, z), Vector3.zero, new Vector3(0.28f, 0.06f, 1.7f), matStripe);
+                CreatePart(PrimitiveType.Sphere, $"LightL_{i}", root, new Vector3(-6.2f, -0.58f, z), Vector3.zero, Vector3.one * 0.34f, matCyanGlow);
+                CreatePart(PrimitiveType.Sphere, $"LightR_{i}", root, new Vector3(6.2f, -0.58f, z), Vector3.zero, Vector3.one * 0.34f, i == 5 ? matRedGlow : matCyanGlow);
+            }
+
+            // Starboard Control Tower Island (Command Bridge)
+            var island = new GameObject("CommandIsland").transform;
+            island.SetParent(root, false);
+            island.localPosition = new Vector3(5.6f, -0.65f, -3.5f);
+            CreatePart(PrimitiveType.Cube, "TowerBase", island, new Vector3(0f, 1.8f, 0f), Vector3.zero, new Vector3(2.4f, 3.6f, 6.2f), matSteel);
+            CreatePart(PrimitiveType.Cube, "BridgeGlass", island, new Vector3(-0.35f, 3.1f, 0.2f), Vector3.zero, new Vector3(2.2f, 0.75f, 4.6f), matCyanGlow);
+            CreatePart(PrimitiveType.Cube, "RadarMast", island, new Vector3(0.2f, 4.8f, -0.8f), Vector3.zero, new Vector3(0.45f, 2.8f, 0.45f), matHull);
+            CreatePart(PrimitiveType.Cube, "RadarBar", island, new Vector3(0.2f, 6.2f, -0.8f), new Vector3(0f, 25f, 0f), new Vector3(2.4f, 0.35f, 0.4f), matStripe);
+            CreatePart(PrimitiveType.Sphere, "MastBeacon", island, new Vector3(0.2f, 6.5f, -0.8f), Vector3.zero, Vector3.one * 0.42f, matRedGlow);
+
+            // Hangar holographic turntable ring right under the jet
+            var ringMesh = ProceduralMeshBuilder.BuildTorusZ("Carrier_Turntable", 3.3f, 0.11f, 32, 10);
+            CreateMeshPart(ringMesh, "TurntableRing", root, new Vector3(0f, -0.60f, 0f), new Vector3(90f, 0f, 0f), Vector3.one, matCyanGlow);
 
             return root;
         }
