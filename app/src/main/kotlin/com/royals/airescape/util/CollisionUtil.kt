@@ -20,4 +20,32 @@ object CollisionUtil {
                       (point.y - center.y) * (point.y - center.y)
         return distSq <= radius * radius
     }
+
+    /**
+     * Returns the shortest squared distance from [point] to the line segment [segStart]..[segEnd].
+     */
+    fun distanceSqPointToSegment(point: Vector2, segStart: Vector2, segEnd: Vector2): Float {
+        val dx = segEnd.x - segStart.x
+        val dy = segEnd.y - segStart.y
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= 0f) {
+            val px = point.x - segStart.x
+            val py = point.y - segStart.y
+            return px * px + py * py
+        }
+        val t = (((point.x - segStart.x) * dx + (point.y - segStart.y) * dy) / lenSq).coerceIn(0f, 1f)
+        val projX = segStart.x + t * dx
+        val projY = segStart.y + t * dy
+        val distX = point.x - projX
+        val distY = point.y - projY
+        return distX * distX + distY * distY
+    }
+
+    /**
+     * Returns true if the line segment [segStart]..[segEnd] intersects (or is within [radius] of)
+     * a circle centered at [circleCenter].
+     */
+    fun segmentCircle(segStart: Vector2, segEnd: Vector2, circleCenter: Vector2, radius: Float): Boolean {
+        return distanceSqPointToSegment(circleCenter, segStart, segEnd) <= radius * radius
+    }
 }

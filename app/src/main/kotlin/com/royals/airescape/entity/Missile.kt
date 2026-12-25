@@ -1,13 +1,6 @@
 package com.royals.airescape.entity
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.DashPathEffect
-import android.graphics.Paint
-import android.graphics.Path
 import com.royals.airescape.data.Constants
-import com.royals.airescape.data.GameData
-import com.royals.airescape.engine.Renderer
 import com.royals.airescape.util.Vector2
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -65,14 +58,17 @@ class Missile(
         else -> Constants.MISSILE_TURN_RATE
     }
 
-    /** When set, the bitmap is drawn instead of the programmatic triangle. */
-    var bulletBitmap: Bitmap? = null
+    /** Level or difficulty multiplier applied to the flight speed of every type. */
+    var speedScale: Float = 1f
 
     /** True when this is a mini-missile spawned by a cluster explosion. */
     var isClusterMini: Boolean = false
 
     /** True when player successfully pulled off a close-call near miss evasion. */
     var nearMissTriggered: Boolean = false
+
+    /** Smallest gap to the player during the current pass, or a huge value when not passing. */
+    var passGap: Float = Float.MAX_VALUE
 
     /** Remaining lifetime for cluster mini missiles. */
     var remainingLifetime: Float = Float.MAX_VALUE
@@ -91,32 +87,13 @@ class Missile(
     /** Whether the stealth missile is currently visible. */
     var stealthVisible: Boolean = true
         private set
-
-    // ── Dashed smoke trail ──────────────────────────────────────────
-    private val trailPositions = mutableListOf<Vector2>()
-    private var trailSpawnAccumulator: Float = 0f
-    private val maxTrailPoints = 60
-
-    private val trailPath = Path()
-    private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        alpha = 200
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-        strokeCap = Paint.Cap.ROUND
-        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
-    }
+    /** Smooth alpha multiplier for stealth cloaking/uncloaking (also fades smoke). */
+    var stealthAlpha: Float = 1f
+        private set
 
     /** The ARGB colour used for the fallback triangle (when no bitmap). */
     val missileColor: Long
         get() = Constants.MISSILE_COLOR
-
-    // ── Colorblind mode marker ──────────────────────────────────────
-    private val cbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
 
     // ── Update ─────────────────────────────────────────────────────
 
@@ -140,16 +117,6 @@ class Missile(
             MissileType.STEALTH -> updateStealth(dt)
         }
 
-        // Dashed trail – store positions at regular intervals
-        trailSpawnAccumulator += dt
-        val spawnInterval = 0.025f
-        while (trailSpawnAccumulator >= spawnInterval) {
-            trailSpawnAccumulator -= spawnInterval
-            trailPositions.add(position)
-            if (trailPositions.size > maxTrailPoints) {
-                trailPositions.removeAt(0)
-            }
-        }
     }
 
     /** Standard homing behaviour (used by HOMING and CLUSTER). */
@@ -171,13 +138,13 @@ class Missile(
         val maxTurn = effectiveTurnRate * dt
         angle += diff.coerceIn(-maxTurn, maxTurn)
 
-        velocity = Vector2.fromAngle(angle) * speed
+        velocity = Vector2.fromAngle(angle) * (speed * speedScale)
         position = position + velocity * dt
     }
 
     /** Straight-line — no steering, constant high speed. */
     private fun updateStraight(dt: Float) {
-        velocity = Vector2.fromAngle(angle) * speed
+        velocity = Vector2.fromAngle(angle) * (speed * speedScale)
         position = position + velocity * dt
     }
 
@@ -193,7 +160,7 @@ class Missile(
         val mildTurn = turnRate * 0.3f * dt
         angle += diff.coerceIn(-mildTurn, mildTurn)
 
-        velocity = Vector2.fromAngle(angle) * speed
+        velocity = Vector2.fromAngle(angle) * (speed * speedScale)
         position = position + velocity * dt
 
         // Bounce off viewport edges
@@ -232,65 +199,8 @@ class Missile(
         val cycleDuration = Constants.STEALTH_VISIBLE_TIME + Constants.STEALTH_INVISIBLE_TIME
         val phase = stealthTimer % cycleDuration
         stealthVisible = phase < Constants.STEALTH_VISIBLE_TIME
+        val targetAlpha = if (stealthVisible) 1f else 0f
+        stealthAlpha += (targetAlpha - stealthAlpha) * (dt * 10f).coerceIn(0f, 1f)
     }
 
-    // ── Render ─────────────────────────────────────────────────────
-
-    override fun render(canvas: Canvas) {
-        // Stealth missiles: skip rendering when invisible
-        if (missileType == MissileType.STEALTH && !stealthVisible) return
-
-        // Dashed smoke trail (behind the missile)
-        if (trailPositions.size >= 2) {
-            trailPath.reset()
-            trailPath.moveTo(trailPositions[0].x, trailPositions[0].y)
-            for (i in 1 until trailPositions.size) {
-                trailPath.lineTo(trailPositions[i].x, trailPositions[i].y)
-            }
-            canvas.drawPath(trailPath, trailPaint)
-        }
-
-        // Rocket exhaust flame at tail
-        val tailDist = radius * 1.05f
-        val tailPos = Vector2(
-            position.x - kotlin.math.cos(angle) * tailDist,
-            position.y - kotlin.math.sin(angle) * tailDist
-        )
-        val flameLen = 13f + 3f * kotlin.math.sin(spawnTime * 25.0).toFloat()
-        Renderer.drawExhaustFlame(canvas, tailPos, angle, flameLen, 7f, false)
-
-        // Missile body (bitmap or fallback triangle)
-        val bmp = bulletBitmap
-        if (bmp != null) {
-            canvas.save()
-            canvas.translate(position.x, position.y)
-            canvas.rotate(Math.toDegrees(angle.toDouble()).toFloat() + 90f)
-            val halfW = bmp.width / 2f
-            val halfH = bmp.height / 2f
-            canvas.drawBitmap(bmp, -halfW, -halfH, null)
-            canvas.restore()
-        } else {
-            Renderer.drawTriangle(
-                canvas,
-                position,
-                angle,
-                radius * 0.8f,
-                radius * 2f,
-                missileColor
-            )
-        }
-
-        // Colorblind mode: draw shape/letter markers to distinguish missile types
-        if (GameData.colorblindMode && missileType != MissileType.HOMING) {
-            cbPaint.textSize = radius * 1.2f
-            val symbol = when (missileType) {
-                MissileType.STRAIGHT -> "\u2192"  // arrow →
-                MissileType.BOUNCING -> "\u25C7"  // diamond ◇
-                MissileType.CLUSTER -> "\u2733"   // asterisk ✳
-                MissileType.STEALTH -> "\u2026"   // ellipsis …
-                else -> ""
-            }
-            canvas.drawText(symbol, position.x, position.y + cbPaint.textSize / 3f, cbPaint)
-        }
-    }
 }

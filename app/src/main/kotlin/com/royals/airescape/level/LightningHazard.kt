@@ -1,8 +1,5 @@
 package com.royals.airescape.level
 
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
 import com.royals.airescape.entity.Entity
 import com.royals.airescape.util.Vector2
 import kotlin.math.hypot
@@ -28,27 +25,14 @@ class LightningHazard(
     var isStriking: Boolean = false
         private set
 
-    private val warningPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF1744.toInt()
-        strokeWidth = 2.5f
-        style = Paint.Style.STROKE
-    }
+    /** Jagged shape of the current strike, regenerated for every strike. */
+    val boltX = FloatArray(BOLT_POINTS)
+    val boltY = FloatArray(BOLT_POINTS)
+    private var hasBolt = false
 
-    private val lightningGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF00E5FF.toInt()
-        strokeWidth = 22f
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    private val lightningCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        strokeWidth = 6f
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    private val boltPath = Path()
+    /** 0..1 progress of the warning phase. */
+    val warningProgress: Float
+        get() = (((timer % strikeInterval) - (strikeInterval - 1f)) / 0.75f).coerceIn(0f, 1f)
 
     override fun update(dt: Float) {
         timer += dt
@@ -56,29 +40,15 @@ class LightningHazard(
         isWarning = cycle in (strikeInterval - 1.0f)..(strikeInterval - 0.25f)
         isStriking = cycle > (strikeInterval - 0.25f)
 
-        if (isStriking && boltPath.isEmpty) {
-            generateJaggedBolt()
-        } else if (!isStriking) {
-            boltPath.reset()
+        if (isStriking && !hasBolt) {
+            for (i in 0 until BOLT_POINTS) {
+                val t = i / (BOLT_POINTS - 1f)
+                val jitter = if (i == 0 || i == BOLT_POINTS - 1) 0f else (Random.nextFloat() - 0.5f) * 44f
+                boltX[i] = xStart + (xEnd - xStart) * t + jitter
+                boltY[i] = yStart + (yEnd - yStart) * t
+            }
         }
-    }
-
-    private fun generateJaggedBolt() {
-        boltPath.reset()
-        boltPath.moveTo(xStart, yStart)
-        val segments = 8
-        var curX = xStart
-        var curY = yStart
-        for (i in 1 until segments) {
-            val frac = i.toFloat() / segments
-            val targetX = xStart + (xEnd - xStart) * frac
-            val targetY = yStart + (yEnd - yStart) * frac
-            val jitter = (Random.nextFloat() - 0.5f) * 60f
-            curX = targetX + jitter
-            curY = targetY
-            boltPath.lineTo(curX, curY)
-        }
-        boltPath.lineTo(xEnd, yEnd)
+        hasBolt = isStriking
     }
 
     fun checkCollision(targetPos: Vector2, targetRadius: Float): Boolean {
@@ -96,19 +66,7 @@ class LightningHazard(
         return dist < (targetRadius + 20f)
     }
 
-    override fun render(canvas: Canvas) {
-        if (!alive) return
-
-        if (isWarning) {
-            // Flashing warning tracer
-            warningPaint.alpha = ((timer * 15f).toInt() % 2) * 220 + 35
-            canvas.drawLine(xStart, yStart, xEnd, yEnd, warningPaint)
-        } else if (isStriking) {
-            // Thunder flash
-            if (!boltPath.isEmpty) {
-                canvas.drawPath(boltPath, lightningGlowPaint)
-                canvas.drawPath(boltPath, lightningCorePaint)
-            }
-        }
+    companion object {
+        const val BOLT_POINTS = 10
     }
 }

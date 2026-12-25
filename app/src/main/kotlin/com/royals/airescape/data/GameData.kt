@@ -64,6 +64,34 @@ object GameData {
         }
     }
 
+    // ── Parts and upgrades: kept on this device, never part of the wallet ──
+
+    var parts: Int
+        get() = prefs.getInt("parts", 0)
+        set(value) = prefs.edit().putInt("parts", value.coerceAtLeast(0)).apply()
+
+    var musicEnabled: Boolean
+        get() = prefs.getBoolean("music_enabled", true)
+        set(value) = prefs.edit().putBoolean("music_enabled", value).apply()
+
+    fun upgradeLevel(plane: Int, upgrade: Upgrade): Int =
+        prefs.getInt("upgrade_${plane}_${upgrade.name}", 0).coerceIn(0, Upgrade.MAX)
+
+    /** Spends the parts and raises the level in one write. Returns false when it cannot be bought. */
+    fun buyUpgrade(plane: Int, upgrade: Upgrade): Boolean {
+        val level = upgradeLevel(plane, upgrade)
+        if (level >= Upgrade.MAX) return false
+        val left = parts - Upgrade.cost(level)
+        if (left < 0) return false
+        prefs.edit().putInt("parts", left).putInt("upgrade_${plane}_${upgrade.name}", level + 1).apply()
+        return true
+    }
+
+    fun canUpgrade(plane: Int): Boolean =
+        Upgrade.entries.any { u -> upgradeLevel(plane, u).let { it < Upgrade.MAX && parts >= Upgrade.cost(it) } }
+
+    fun loadout(plane: PlaneConfig): Loadout = Loadout.of(plane) { upgradeLevel(plane.id, it) }
+
     var totalStars: Int
         get() = prefs.getInt("total_stars", 0)
         set(value) = prefs.edit().putInt("total_stars", value).apply()
@@ -128,6 +156,10 @@ object GameData {
     var soundEnabled: Boolean
         get() = prefs.getBoolean("sound_enabled", true)
         set(value) = prefs.edit().putBoolean("sound_enabled", value).apply()
+
+    var hapticsEnabled: Boolean
+        get() = prefs.getBoolean("haptics_enabled", true)
+        set(value) = prefs.edit().putBoolean("haptics_enabled", value).apply()
 
     var tutorialShown: Boolean
         get() = prefs.getBoolean("tutorial_shown", false)

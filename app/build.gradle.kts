@@ -5,6 +5,9 @@ plugins {
 }
 
 android {
+    // Sounds put here replace the built-in ones of the same name
+    sourceSets["main"].assets.srcDir("../elevenlabs_sounds/files")
+
     namespace = "com.royals.airescape"
     compileSdk = 36
 
@@ -79,11 +82,11 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
-    implementation("com.airbnb.android:lottie:6.4.0")
     implementation("com.google.android.gms:play-services-ads:23.6.0")
     implementation("com.google.android.gms:play-services-games-v2:20.1.2")
     implementation("com.google.android.play:review:2.0.2")
     implementation("com.google.android.play:review-ktx:2.0.2")
+    testImplementation("junit:junit:4.13.2")
 }
 
 play {

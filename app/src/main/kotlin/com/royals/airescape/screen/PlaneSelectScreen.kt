@@ -1,388 +1,97 @@
 package com.royals.airescape.screen
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.view.MotionEvent
-import androidx.core.content.ContextCompat
-import com.royals.airescape.data.Constants
 import com.royals.airescape.data.GameData
 import com.royals.airescape.data.PlaneAbility
 import com.royals.airescape.data.PlaneConfig
+import com.royals.airescape.data.Upgrade
 import com.royals.airescape.engine.GameSurfaceView
-import com.royals.airescape.engine.Renderer
-import com.royals.airescape.util.Vector2
-import kotlin.math.cos
-import kotlin.math.sin
+import com.royals.airescape.ui.Icon
+import com.royals.airescape.ui.Ui
+import com.royals.airescape.ui.UiScreen
 
-/**
- * Plane selection screen.
- *
- * Displays a grid of plane cards (2 rows of 5). Each card shows a colored
- * plane preview, name, speed modifier, and lock/unlock state. Players can
- * spend stars to unlock planes or tap an unlocked plane to select it.
- */
-class PlaneSelectScreen(private val surfaceView: GameSurfaceView) : Screen {
-
-    // ── Data ─────────────────────────────────────────────────────────
+/** Hangar: swipe through the planes in 3D, compare them, unlock and equip. */
+class PlaneSelectScreen(view: GameSurfaceView, startPlane: Int = GameData.selectedPlane) : UiScreen(view) {
     private val planes = PlaneConfig.PLANES
+    private var index = planes.indexOfFirst { it.id == startPlane }.coerceAtLeast(0)
+    override val backTarget = { MenuScreen(view) }
 
-    // ── Layout ───────────────────────────────────────────────────────
-    private var screenWidth = 0f
-    private var screenHeight = 0f
-    private var layoutDone = false
-
-    // ── Card regions (indexed by plane id) ───────────────────────────
-    private val cardRects = Array(planes.size) { RectF() }
-    private val backButtonRect = RectF()
-
-    // ── Scroll state ──────────────────────────────────────────────
-    private var scrollOffset = 0f
-    private var totalContentHeight = 0f
-    private var lastTouchY = 0f
-    private var isDragging = false
-
-    // ── Paints ───────────────────────────────────────────────────────
-    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
+    override fun onEnter() {
+        Backdrop.reset()
+        Backdrop.distance = 400f
+        Backdrop.aimBelow = 34f
+        show(index)
     }
 
-    private val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
+    override fun onExit() = Backdrop.reset()
+    override fun onSwipe(direction: Int) = show(index + direction)
+
+    private fun show(i: Int) {
+        index = (i + planes.size) % planes.size
+        Backdrop.planeId = planes[index].id
     }
 
-    private val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
+    override fun draw(c: Canvas) {
+        Ui.scrim(c, w, 0f, h * 0.22f, 150, 0)
+        header(c, "Hangar") { view.setScreen(MenuScreen(view)) }
+        val p = planes[index]
+        val owned = GameData.isPlaneUnlocked(p.id)
 
-    private val lockedOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF000000.toInt()
-        alpha = 140
-        style = Paint.Style.FILL
-    }
+        iconButton(c, u * 9f, h * 0.40f, Icon.PREV) { show(index - 1) }
+        iconButton(c, w - u * 9f, h * 0.40f, Icon.NEXT) { show(index + 1) }
 
-    private val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
+        val m = u * 5f
+        val card = RectF(m, bottom - u * 86f, w - m, bottom - u * 3f)
+        Ui.card(c, card, u)
+        val l = card.left + u * 5f; val r = card.right - u * 5f
+        Ui.text(c, p.name, l, card.top + u * 8f, u * 7f, maxWidth = (r - l) * 0.62f)
+        Ui.text(c, "${index + 1} of ${planes.size}", r, card.top + u * 8f, u * 3.8f, Ui.MUTED, RIGHT, bold = false)
 
-    private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFBBBBBB.toInt()
-        textAlign = Paint.Align.CENTER
-    }
+        val speed = RectF(l + u * 20f, card.top + u * 17.5f, r - u * 15f, card.top + u * 20.5f)
+        Ui.text(c, "Speed", l, speed.centerY(), u * 4f, Ui.MUTED, bold = false)
+        Ui.bar(c, speed, (p.speedModifier * (1f + GameData.upgradeLevel(p.id, Upgrade.ENGINE) * 0.01f) - 0.7f) / 0.65f, Ui.SKY)
+        Ui.text(c, "${Math.round(p.speedModifier * (1f + GameData.upgradeLevel(p.id, Upgrade.ENGINE) * 0.01f) * 100)}%", r, speed.centerY(), u * 4f, Ui.TEXT, RIGHT)
 
-    private val costPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Constants.STAR_COLOR.toInt()
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
+        var y = card.top + u * 29f
+        perk(c, Icon.TARGET, if (p.hasGun) "Built-in gun fires on its own" else "No gun: outfly them or grab a pick-up", p.hasGun, l, y, r)
+        y += u * 9f
+        perk(c, Icon.BOLT, p.ability.description, p.ability != PlaneAbility.NONE, l, y, r)
 
-    private val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF00E676.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-    }
-
-    private val starsHudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Constants.STAR_COLOR.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.RIGHT
-    }
-
-    private val planePath = Path()
-
-    /** Cached plane preview bitmaps keyed by drawable resource id. */
-    private val planeBitmapCache = mutableMapOf<Int, Bitmap>()
-
-    override fun onExit() {
-        // Recycle cached bitmaps to free GPU/heap memory
-        for (bmp in planeBitmapCache.values) {
-            bmp.recycle()
+        // Quick picker
+        val cell = (r - l) / 5f
+        val gridTop = card.top + u * 44f
+        planes.forEachIndexed { i, q ->
+            val cx = l + cell * (i % 5 + 0.5f)
+            val cy = gridTop + u * 5f + (i / 5) * u * 11f
+            val rad = u * 4.7f
+            Ui.circle(c, cx, cy, rad, if (i == index) Ui.SKY else 0x33FFFFFF)
+            (if (GameData.isPlaneUnlocked(q.id)) Icon.PLANE else Icon.LOCK).draw(c, cx, cy, rad * 1.15f, if (i == index) Ui.INK else Ui.TEXT)
+            if (q.id == GameData.selectedPlane) Ui.ring(c, cx, cy, rad + u * 0.6f, Ui.GREEN, u * 0.6f)
+            tap(centred(cx, cy, cell, u * 11f)) { show(i) }
         }
-        planeBitmapCache.clear()
-    }
 
-    private fun getPlanePreviewBitmap(config: PlaneConfig, size: Int): Bitmap? {
-        planeBitmapCache[config.drawableRes]?.let { return it }
-        return try {
-            val drawable = ContextCompat.getDrawable(surfaceView.context, config.drawableRes)
-                ?: return null
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bitmap)
-            drawable.setBounds(0, 0, size, size)
-            drawable.draw(c)
-            planeBitmapCache[config.drawableRes] = bitmap
-            bitmap
-        } catch (_: Exception) {
-            null
+        val b = RectF(l, card.bottom - u * 17f, r, card.bottom - u * 4f)
+        if (owned) {
+            val mid = l + (r - l) * 0.5f
+            val left = RectF(l, b.top, mid - u * 1.2f, b.bottom)
+            if (p.id == GameData.selectedPlane) button(c, left, "EQUIPPED", Icon.CHECK, Ui.CARD, Ui.GREEN) {}
+            else button(c, left, "EQUIP", Icon.PLANE, Ui.GREEN) { GameData.selectedPlane = p.id }
+            button(c, RectF(mid + u * 1.2f, b.top, r, b.bottom), "UPGRADE", Icon.WRENCH, if (GameData.canUpgrade(p.id)) Ui.GOLD else Ui.CARD, if (GameData.canUpgrade(p.id)) Ui.INK else Ui.TEXT) {
+                view.setScreen(UpgradeScreen(view, p))
+            }
+        } else when {
+            GameData.totalStars >= p.unlockCost -> button(c, b, "UNLOCK FOR ${p.unlockCost}", Icon.STAR, Ui.GOLD) {
+                GameData.totalStars -= p.unlockCost
+                GameData.unlockPlane(p.id)
+                GameData.selectedPlane = p.id
+            }
+            else -> button(c, b, "NEEDS ${p.unlockCost - GameData.totalStars} MORE STARS", Icon.LOCK, 0xFF2A3A54.toInt(), Ui.TEXT, enabled = false) {}
         }
     }
 
-    // ── Layout ───────────────────────────────────────────────────────
-
-    // Cached card dimensions for re-layout on scroll
-    private var cardW = 0f
-    private var cardH = 0f
-    private var cardGap = 0f
-    private var cardTopMargin = 0f
-    private var cardPadding = 0f
-
-    private fun layoutIfNeeded() {
-        val sw = GameSurfaceView.screenWidth.toFloat()
-        val sh = GameSurfaceView.screenHeight.toFloat()
-        if (sw <= 0f || sh <= 0f) return
-
-        screenWidth = sw
-        screenHeight = sh
-
-        // Back button (top-left)
-        cardPadding = sw * 0.04f
-        val backW = sw * 0.2f
-        val backH = sh * 0.035f
-        backButtonRect.set(cardPadding, sh * 0.015f, cardPadding + backW, sh * 0.015f + backH)
-
-        // Card grid below header (2 columns, rows computed from plane count)
-        val cols = 2
-        val rows = (planes.size + cols - 1) / cols
-        cardTopMargin = sh * 0.1f
-        val bottomMargin = sh * 0.02f
-        val cardAreaWidth = sw - cardPadding * 2f
-        cardGap = sw * 0.03f
-        cardW = (cardAreaWidth - (cols - 1) * cardGap) / cols
-        cardH = ((sh - cardTopMargin - bottomMargin) - (rows - 1) * cardGap) / rows
-        totalContentHeight = cardTopMargin + rows * (cardH + cardGap)
-
-        updateCardPositions()
-        layoutDone = true
-    }
-
-    private fun updateCardPositions() {
-        val cols = 2
-        for (i in planes.indices) {
-            val col = i % cols
-            val row = i / cols
-            val x = cardPadding + col * (cardW + cardGap)
-            val y = cardTopMargin + row * (cardH + cardGap) + scrollOffset
-            cardRects[i].set(x, y, x + cardW, y + cardH)
-        }
-    }
-
-    // ── Screen interface ─────────────────────────────────────────────
-
-    override fun update(dt: Float) {
-        if (!layoutDone) layoutIfNeeded()
-    }
-
-    override fun render(canvas: Canvas) {
-        if (!layoutDone) return
-
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
-
-        val padding = screenWidth * 0.04f
-
-        // Back button (top-left)
-        Renderer.drawButton(
-            canvas, backButtonRect, "BACK",
-            color = 0xFF546E7A,
-            textColor = 0xFFFFFFFF
-        )
-
-        // Title (centered, below back button row)
-        titlePaint.textSize = screenWidth * 0.06f
-        canvas.drawText("SELECT PLANE", screenWidth / 2f, screenHeight * 0.075f, titlePaint)
-
-        // Total stars (top-right, aligned with back button)
-        starsHudPaint.textSize = screenWidth * 0.038f
-        val starsText = "\u2605 ${GameData.totalStars}"
-        canvas.drawText(starsText, screenWidth - padding, backButtonRect.centerY() + screenWidth * 0.013f, starsHudPaint)
-
-        // Plane cards
-        val selectedId = GameData.selectedPlane
-        for (i in planes.indices) {
-            val plane = planes[i]
-            val rect = cardRects[i]
-            val unlocked = GameData.isPlaneUnlocked(plane.id)
-            val cardH = rect.height()
-            val cardW = rect.width()
-
-            // Card background (Dark sci-fi hangar style)
-            cardBgPaint.color = 0xFF161B26.toInt()
-            canvas.drawRoundRect(rect, 14f, 14f, cardBgPaint)
-
-            // Plane preview bitmap (upper half of card)
-            val previewCenterX = rect.centerX()
-            val previewCenterY = rect.top + cardH * 0.30f
-            val previewSize = (cardW * 0.35f).coerceAtMost(cardH * 0.36f)
-            drawPlanePreview(canvas, previewCenterX, previewCenterY, previewSize, plane)
-
-            // Name
-            namePaint.textSize = cardW * 0.15f
-            canvas.drawText(plane.name, rect.centerX(), rect.top + cardH * 0.62f, namePaint)
-
-            // Stat bars (Speed & Power)
-            val barW = cardW * 0.8f
-            val barH = cardH * 0.035f
-            val barLeft = rect.centerX() - barW / 2f
-            val speedFraction = ((plane.speedModifier - 0.9f) / 0.4f).coerceIn(0.2f, 1f)
-            val statRect = RectF(barLeft, rect.top + cardH * 0.67f, barLeft + barW, rect.top + cardH * 0.67f + barH)
-            Renderer.drawStatBar(canvas, statRect, speedFraction, 0xFF00E5FF.toInt(), 0xFF0D1B2A.toInt())
-
-            detailPaint.textSize = cardW * 0.085f
-            val speedText = String.format("Speed: %.0f%%", plane.speedModifier * 100)
-            canvas.drawText(speedText, rect.centerX(), rect.top + cardH * 0.76f, detailPaint)
-
-            // Ability / Gun badge (Screenshot 2 style)
-            if (plane.ability != PlaneAbility.NONE) {
-                detailPaint.color = 0xFFFFD700.toInt()
-                detailPaint.textSize = cardW * 0.082f
-                val badge = when (plane.ability) {
-                    PlaneAbility.STAR_MAGNET -> "\uD83E\uDDF2 MAGNET"
-                    PlaneAbility.SHIELD_REGEN -> "\uD83D\uDEE1 REGEN"
-                    PlaneAbility.SCORE_BONUS -> "\u2B50 1.2X SCORE"
-                    PlaneAbility.EXTRA_LIFE -> "\u2764 EXTRA LIFE"
-                    else -> ""
-                }
-                canvas.drawText(badge, rect.centerX(), rect.top + cardH * 0.83f, detailPaint)
-                detailPaint.color = 0xFFBBBBBB.toInt()
-            } else if (plane.hasGun) {
-                detailPaint.color = 0xFF00E676.toInt()
-                detailPaint.textSize = cardW * 0.082f
-                canvas.drawText("\uD83D\uDD2B BLASTER", rect.centerX(), rect.top + cardH * 0.83f, detailPaint)
-                detailPaint.color = 0xFFBBBBBB.toInt()
-            }
-
-            if (!unlocked) {
-                // Locked overlay
-                canvas.drawRoundRect(rect, 14f, 14f, lockedOverlayPaint)
-
-                // Lock icon and cost
-                costPaint.textSize = cardW * 0.14f
-                val lockText = "\uD83D\uDD12 ${plane.unlockCost} \u2605"
-                canvas.drawText(lockText, rect.centerX(), rect.top + cardH * 0.93f, costPaint)
-            } else {
-                if (plane.id == selectedId) {
-                    // Selected border
-                    canvas.drawRoundRect(rect, 14f, 14f, selectedPaint)
-
-                    detailPaint.color = 0xFF00E676.toInt()
-                    detailPaint.textSize = cardW * 0.11f
-                    canvas.drawText("\u2713 SELECTED", rect.centerX(), rect.top + cardH * 0.92f, detailPaint)
-                    detailPaint.color = 0xFFBBBBBB.toInt()
-                } else {
-                    // Normal unlocked border
-                    cardBorderPaint.color = 0xFF334E68.toInt()
-                    canvas.drawRoundRect(rect, 14f, 14f, cardBorderPaint)
-
-                    detailPaint.textSize = cardW * 0.10f
-                    canvas.drawText("SELECT", rect.centerX(), rect.top + cardH * 0.92f, detailPaint)
-                }
-            }
-        }
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!layoutDone) return true
-
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                lastTouchY = event.y
-                isDragging = false
-
-                if (backButtonRect.contains(event.x, event.y)) {
-                    surfaceView.setScreen(MenuScreen(surfaceView))
-                    return true
-                }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val dy = event.y - lastTouchY
-                if (kotlin.math.abs(dy) > 10f) isDragging = true
-                if (isDragging) {
-                    scrollOffset += dy
-                    // Clamp scroll
-                    val maxScroll = 0f
-                    val minScroll = -(totalContentHeight - screenHeight).coerceAtLeast(0f)
-                    scrollOffset = scrollOffset.coerceIn(minScroll, maxScroll)
-                    lastTouchY = event.y
-                    updateCardPositions()
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                if (!isDragging) {
-                    // It's a tap — check cards
-                    for (i in planes.indices) {
-                        if (cardRects[i].contains(event.x, event.y)) {
-                            val plane = planes[i]
-                            if (GameData.isPlaneUnlocked(plane.id)) {
-                                GameData.selectedPlane = plane.id
-                            } else {
-                                if (GameData.totalStars >= plane.unlockCost) {
-                                    GameData.totalStars = GameData.totalStars - plane.unlockCost
-                                    GameData.unlockPlane(plane.id)
-                                    GameData.selectedPlane = plane.id
-                                }
-                            }
-                            return true
-                        }
-                    }
-                }
-            }
-        }
-        return true
-    }
-
-    override fun onBackPressed(): Boolean {
-        surfaceView.setScreen(MenuScreen(surfaceView))
-        return true
-    }
-
-    // ── Plane preview drawing ────────────────────────────────────────
-
-    private fun drawPlanePreview(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        size: Float,
-        config: PlaneConfig
-    ) {
-        val bitmapSize = (size * 1.4f).toInt().coerceAtLeast(1)
-        val bmp = getPlanePreviewBitmap(config, bitmapSize)
-        if (bmp != null) {
-            canvas.drawBitmap(bmp, cx - bmp.width / 2f, cy - bmp.height / 2f, null)
-        } else {
-            // Fallback: simple dart/chevron shape
-            val angle = -Math.PI.toFloat() / 2f
-            val cosA = cos(angle)
-            val sinA = sin(angle)
-            val perpX = -sinA
-            val perpY = cosA
-
-            val noseX = cx + cosA * size
-            val noseY = cy + sinA * size
-            val wingLX = cx - cosA * size * 0.5f + perpX * size * 0.7f
-            val wingLY = cy - sinA * size * 0.5f + perpY * size * 0.7f
-            val wingRX = cx - cosA * size * 0.5f - perpX * size * 0.7f
-            val wingRY = cy - sinA * size * 0.5f - perpY * size * 0.7f
-            val tailX = cx - cosA * size * 0.35f
-            val tailY = cy - sinA * size * 0.35f
-
-            planePath.reset()
-            planePath.moveTo(noseX, noseY)
-            planePath.lineTo(wingLX, wingLY)
-            planePath.lineTo(tailX, tailY)
-            planePath.lineTo(wingRX, wingRY)
-            planePath.close()
-
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = config.colorPrimary.toInt()
-                style = Paint.Style.FILL
-            }
-            canvas.drawPath(planePath, paint)
-        }
+    private fun perk(c: Canvas, icon: Icon, label: String, active: Boolean, l: Float, y: Float, r: Float) {
+        icon.draw(c, l + u * 3f, y, u * 6f, if (active) Ui.GOLD else 0x80B4C4D8.toInt())
+        Ui.text(c, label, l + u * 8f, y, u * 4f, if (active) Ui.TEXT else Ui.MUTED, bold = false, maxWidth = r - l - u * 8f)
     }
 }

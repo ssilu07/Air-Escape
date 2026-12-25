@@ -1,1107 +1,714 @@
 package com.royals.airescape.screen
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.MotionEvent
-import androidx.core.content.ContextCompat
-import com.airbnb.lottie.LottieCompositionFactory
-import com.royals.airescape.R
+import com.royals.airescape.ads.AdManager
 import com.royals.airescape.data.Constants
+import com.royals.airescape.data.DailyChallengeManager
 import com.royals.airescape.data.GameData
+import com.royals.airescape.data.Parts
+import com.royals.airescape.data.PlaneAbility
 import com.royals.airescape.data.PlaneConfig
 import com.royals.airescape.engine.GameSurfaceView
+import com.royals.airescape.engine.HapticHelper
+import com.royals.airescape.engine.MusicPlayer
 import com.royals.airescape.engine.PlayGamesManager
 import com.royals.airescape.engine.RatingManager
-import com.royals.airescape.engine.Renderer
 import com.royals.airescape.engine.SoundManager
-import com.royals.airescape.data.DailyChallengeManager
+import com.royals.airescape.engine.gl.Frame
 import com.royals.airescape.entity.EntityManager
-import com.royals.airescape.entity.LottieBlast
+import com.royals.airescape.entity.MissileType
+import com.royals.airescape.entity.PowerUpType
 import com.royals.airescape.input.ButtonController
 import com.royals.airescape.input.InputManager
 import com.royals.airescape.input.JoystickController
 import com.royals.airescape.input.TouchController
-import com.royals.airescape.ads.AdManager
+import com.royals.airescape.level.LevelConfig
+import com.royals.airescape.level.LevelManager
+import com.royals.airescape.level.LevelMode
+import com.royals.airescape.ui.Icon
+import com.royals.airescape.ui.Ui
+import com.royals.airescape.ui.UiScreen
 import com.royals.airescape.util.Vector2
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.min
 import kotlin.math.sin
 
-/**
- * Core gameplay screen.
- *
- * Sky-blue background with scrolling clouds. Plane icon from drawable.
- * Helicopter sound loops during gameplay.
- */
-class GameScreen(
-    private val surfaceView: GameSurfaceView,
-    val levelConfig: com.royals.airescape.level.LevelConfig? = null
-) : Screen {
+/** Gameplay: runs the simulation, shows it in 3D through [GameScene] and draws the HUD on top. */
+class GameScreen(view: GameSurfaceView, val levelConfig: LevelConfig? = null) : UiScreen(view) {
 
-    val effectiveLevelConfig: com.royals.airescape.level.LevelConfig? =
-        levelConfig ?: if (GameData.isLevelMode) com.royals.airescape.level.LevelManager.getLevel(GameData.selectedLevel) else null
+    private val level: LevelConfig? =
+        levelConfig ?: if (GameData.isLevelMode) LevelManager.getLevel(GameData.selectedLevel) else null
 
-    private var winDelay = 0f
+    private lateinit var world: EntityManager
+    private lateinit var scene: GameScene
+    private lateinit var input: InputManager
+    private var started = false
 
-    // ── Engine pieces ────────────────────────────────────────────────
-    private lateinit var entityManager: EntityManager
-    private lateinit var inputManager: InputManager
+    private val plane = PlaneConfig.PLANES.firstOrNull { it.id == GameData.selectedPlane } ?: PlaneConfig.PLANES[0]
+    private val hardMode = GameData.hardMode
 
-    // ── Screen dimensions ────────────────────────────────────────────
-    private var screenWidth = 0f
-    private var screenHeight = 0f
-    @Volatile
-    private var layoutDone = false
-
-    // ── Plane config ─────────────────────────────────────────────────
-    private val planeConfig: PlaneConfig
-    private val hardMode: Boolean
-
-    // ── Plane bitmap ─────────────────────────────────────────────────
-    private var planeBitmap: Bitmap? = null
-
-    // ── Bullet bitmaps ─────────────────────────────────────────────────
-    private var bulletBitmap: Bitmap? = null
-    private var bulletGreenBitmap: Bitmap? = null
-    private var missileStraightBitmap: Bitmap? = null
-    private var missileBouncingBitmap: Bitmap? = null
-    private var missileClusterBitmap: Bitmap? = null
-    private var missileStealthBitmap: Bitmap? = null
-
-    // ── Lottie blast ──────────────────────────────────────────────────
-    private var blastLoaded = false
-
-    // ── Helicopter sound ──
-    private var helicopterActive = false
-
-    // ── Sky / cloud colors (from selected theme) ─────────────────────
-    private val currentTheme: com.royals.airescape.data.ThemeConfig
-    private val skyColor: Int
-    private val cloudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    init {
-        val themeId = effectiveLevelConfig?.themeId ?: GameData.selectedTheme
-        currentTheme = com.royals.airescape.data.ThemeConfig.THEMES.firstOrNull { it.id == themeId }
-            ?: com.royals.airescape.data.ThemeConfig.THEMES[0]
-        skyColor = currentTheme.skyColor.toInt()
-        cloudPaint.color = currentTheme.cloudColor.toInt()
-        cloudPaint.alpha = currentTheme.cloudAlpha
-    }
-
-    // ── Dynamic Background Shaders ────────────────────────────────────
-    private val bgGradientPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var lastBgHeight = 0f
-    private var bgShader: LinearGradient? = null
-
-    // ── HUD paints ───────────────────────────────────────────────────
-    private val scorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-
-    private val starHudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Constants.STAR_COLOR.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.RIGHT
-    }
-
-    private val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF333333.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.LEFT
-    }
-
-    private val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF333333.toInt()
-        style = Paint.Style.FILL
-    }
-
-    private val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val barRect = RectF()
-
-    /**
-     * Describes one power-up HUD bar. Built each frame from live player state.
-     */
-    private data class BarInfo(
-        val active: Boolean,
-        val timer: Float,
-        val duration: Float,
-        val label: String,
-        val expiringLabel: String,
-        val color: Long
-    )
-
-    // ── Combo / boss HUD paints ────────────────────────────────────────
-    private val comboPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Constants.STAR_COLOR.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-    private val bossWarnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF1744.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-
-    // ── Tutorial state ────────────────────────────────────────────────
-    private var tutorialStep: Int = 0
-    private var tutorialTimer: Float = 0f
-    private val tutorialMessages = listOf(
-        "Drag joystick to steer your plane!",
-        "Collect STARS for score",
-        "SHIELD (S) blocks one missile hit",
-        "SLOW-MO slows all missiles",
-        "JAMMER freezes all missiles",
-        "SPEED BOOST makes you faster",
-        "2X SCORE doubles your points",
-        "BULLET fires at missiles automatically"
-    )
-    private val tutorialPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
-    private val tutorialBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF000000.toInt()
-        alpha = 150
-        style = Paint.Style.FILL
-    }
-
-    // ── Daily challenge state ──────────────────────────────────────────
-    private var challengesSubmitted = false
-
-    // ── Edge arrow paints ─────────────────────────────────────────────
-    private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val arrowPath = android.graphics.Path()
-
-    // ── Pause ─────────────────────────────────────────────────────────
+    // Flow
     private var paused = false
-    private val pauseButtonRect = RectF()
-    private val pauseResumeRect = RectF()
-    private val pauseMenuRect = RectF()
-
-    private val pauseIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        style = Paint.Style.FILL
-    }
-
-    // ── Game-over overlay ───────────────────────────────────────────
+    private var winDelay = 0f
+    private var finished = false
+    private var launched = false
+    private var launchWait = 0f
     private var showGameOver = false
     private var gameOverDelay = 0f
-    private var gameOverAnimTimer = 0f
-    private var scoreSubmitted = false
-    private var isNewHighScore = false
-    private val GAME_OVER_BLAST_DURATION = 0.8f
-
-    private val watchAdButtonRect = RectF()
-    private val rateButtonRect = RectF()
+    private var gameOverTime = 0f
+    private var newHighScore = false
     private var adRewardGiven = false
-    private var interstitialTriggered = false
-    private var ratingTriggered = false
 
-    private val retryButtonRect = RectF()
-    private val menuButtonRect = RectF()
+    // Second chance: one rewarded ad per flight
+    private var revived = false
+    private var offerTime = 0f
+    private var waitingForAd = false
+    private var adWait = 0f
+    private var countdown = 0f
 
-    private val overlayPaint = Paint().apply {
-        color = 0xFF000000.toInt()
-        alpha = 120
-        style = Paint.Style.FILL
-    }
-    private val goTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF4E342E.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-    private val goScorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF3E2723.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-    private val goDetailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF5D4037.toInt()
-        textAlign = Paint.Align.CENTER
-    }
-    private val goHighScorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Constants.STAR_COLOR.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-    private val goDividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF8D6E63.toInt()
-        strokeWidth = 2f
-    }
+    private var timeScale = 1f
+    private var partsEarned = 0
+
+    override val music: MusicPlayer.Track
+        get() = if (started && world.bossAlive) MusicPlayer.Track.BOSS else MusicPlayer.Track.FLIGHT
+
+    // Tutorial (first game only)
+    private var tutorialStep = 0
+    private var tutorialTimer = 0f
+    private val tutorial = listOf(
+        "Drag anywhere below to steer",
+        "Collect stars for score and coins",
+        "Lure missiles into each other or into rock",
+        "Slip past missiles up close to build a x5 combo",
+        "Fly through glowing capsules for power-ups",
+        "Blue capsules are shields and block a hit"
+    )
+
+    // HUD state
+    private var boostGlow = 0f
+    private var hitGlow = 0f
+    private var lastHull = 0
+    private val point = FloatArray(2)
+    private val arrow = Path()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glowPaint = Paint()
+    private var glowMask: RadialGradient? = null
 
     init {
-        val selectedId = GameData.selectedPlane
-        planeConfig = PlaneConfig.PLANES.firstOrNull { it.id == selectedId } ?: PlaneConfig.PLANES[0]
-        hardMode = GameData.hardMode
         SoundManager.setSoundEnabled(GameData.soundEnabled)
     }
 
-    // ── Screen interface ─────────────────────────────────────────────
+    // ---- Lifecycle ----
 
     override fun onEnter() {
         AdManager.hideBanner()
-        initGame()
-        if (!showGameOver) {
-            SoundManager.gameActive = true
-            startHelicopterSound()
-        }
+        HapticHelper.init(view.context)
+        start()
+        if (started && !world.gameOver && !paused && countdown <= 0f) startEngine()
     }
 
     override fun onExit() {
+        // Leaving the app mid-flight must never cost the player a life
+        if (started && !world.gameOver && !world.levelWon) { paused = true; MusicPlayer.duck(true) }
         SoundManager.gameActive = false
-        stopHelicopterSound()
+        SoundManager.stopEngineLoop()
+        HapticHelper.cancel()
     }
 
     override fun onBackPressed(): Boolean {
-        if (effectiveLevelConfig != null) {
-            surfaceView.setScreen(LevelSelectScreen(surfaceView))
-        } else {
-            if (effectiveLevelConfig != null) surfaceView.setScreen(LevelSelectScreen(surfaceView)) else surfaceView.setScreen(MenuScreen(surfaceView))
-        }
+        if (waitingForAd) return true
+        if (offerTime > 0f) endRun()
+        else if (started && !paused && !showGameOver && !world.gameOver && !world.levelWon) pause() else leave()
         return true
     }
 
+    private fun leave() = view.setScreen(if (level != null) LevelSelectScreen(view) else MenuScreen(view))
+
+    private fun pause() {
+        paused = true
+        MusicPlayer.duck(true)
+        SoundManager.gameActive = false
+        SoundManager.stopEngineLoop()
+    }
+
+    private fun resumeFlight() {
+        paused = false
+        MusicPlayer.duck(false)
+        input = newInput()
+        startEngine()
+    }
+
+    private fun startEngine() {
+        SoundManager.gameActive = true
+        if (GameData.soundEnabled) SoundManager.startEngine(view.context, isJet = plane.hasGun)
+    }
+
+    override fun onSizeChanged(width: Float, height: Float) {
+        super.onSizeChanged(width, height)
+        glowMask = null
+        if (started) input.setScreenSize(width, height)
+    }
+
+    private fun start() {
+        if (started || w <= 0f) return
+        world = EntityManager()
+        // The simulated area is fixed, so difficulty does not depend on the phone's resolution
+        world.init(
+            screenWidth = VIEW_W, screenHeight = VIEW_H,
+            planeType = plane.id % 3, planeColor = plane.colorPrimary.toInt(),
+            hardMode = hardMode, levelConfig = level, loadout = GameData.loadout(plane)
+        )
+        world.player.hasBuiltInGun = plane.hasGun || level?.mode == LevelMode.TARGET_STRIKE
+        world.player.ability = plane.ability
+        if (plane.ability == PlaneAbility.EXTRA_LIFE) world.player.extraLifeAvailable = true
+        lastHull = world.hull
+
+        scene = GameScene(world, level?.themeId ?: GameData.selectedTheme, plane.id, level?.levelNumber ?: (System.nanoTime().toInt() and 0xFFFF))
+        input = newInput()
+        started = true
+    }
+
+    /** Fresh controls, with no finger still counted as down. */
+    private fun newInput(): InputManager = when (GameData.controlType) {
+        1 -> TouchController()
+        2 -> ButtonController()
+        else -> JoystickController()
+    }.also { it.setScreenSize(w, h) }
+
+    // ---- Simulation ----
+
     override fun update(dt: Float) {
-        if (!layoutDone) {
-            initGame()
+        super.update(dt)
+        if (!started) start()
+        if (!started || paused || finished) return
+        MusicPlayer.play(music)
+        if (waitingForAd) {
+            // The flight must not hang if the ad never opens
+            adWait += dt
+            if (adWait > MAX_AD_WAIT) endRun()
+            return
         }
-        if (!layoutDone) return
-
-        // Retry loading Lottie blast if it failed during init
-        if (!blastLoaded && !LottieBlast.isReady) {
-            loadBlastComposition()
+        if (countdown > 0f) {
+            countdown -= dt
+            if (countdown <= 0f) startEngine()
+            return
         }
 
-        if (paused) return
+        // On slow phones the flight waits a moment, so nobody has to fly over unfinished ground
+        if (!launched) {
+            launchWait += dt
+            launched = launchWait > MAX_LAUNCH_WAIT || view.isLandscapeReady(scene.terrain)
+            if (!launched) return
+        }
 
-        val dir = inputManager.getDirection()
-        entityManager.player.inputDirection = dir
+        val player = world.player
+        (input as? TouchController)?.let {
+            if (scene.camera.project(player.position.x, 0f, player.position.y, point)) it.planePosition = Vector2(point[0], point[1])
+        }
+        player.inputDirection = input.getDirection()
+        // Daring passes slow the whole world for a moment, which also gives time to steer
+        val slow = world.focusTimer > 0f && !world.gameOver
+        if (slow) world.focusTimer -= dt
+        timeScale += ((if (slow) FOCUS_SPEED else 1f) - timeScale) * (1f - exp(-(if (slow) 22f else 7f) * dt))
+        if (!slow && timeScale > 0.985f) timeScale = 1f
+        world.update(dt * timeScale)
+        scene.update(dt * timeScale)
+        MusicPlayer.setDanger(threatLevel())
 
-        entityManager.update(dt)
+        boostGlow += ((if (player.speedBoostActive) 1f else 0f) - boostGlow) * (1f - exp(-6f * dt))
+        hitGlow = (hitGlow - dt * 1.6f).coerceAtLeast(0f)
+        if (world.hull < lastHull) hitGlow = 1f
+        lastHull = world.hull
 
-        if (entityManager.levelWon) {
+        if (!world.gameOver && !world.levelWon) {
+            SoundManager.setEngineIntensity((player.getSpeed() / Constants.PLAYER_SPEED).coerceIn(0.6f, 2f), player.speedBoostActive)
+        }
+        if (!GameData.tutorialShown && tutorialStep < tutorial.size) {
+            tutorialTimer += dt
+            if (tutorialTimer >= 4f) {
+                tutorialTimer = 0f
+                if (++tutorialStep >= tutorial.size) GameData.tutorialShown = true
+            }
+        }
+        if (world.levelWon && level != null) {
             winDelay += dt
-            if (winDelay >= 0.75f && effectiveLevelConfig != null) {
-                SoundManager.gameActive = false
-                stopHelicopterSound()
-                surfaceView.setScreen(
-                    LevelCompleteScreen(
-                        surfaceView,
-                        effectiveLevelConfig,
-                        entityManager.starsCollected,
-                        entityManager.score,
-                        !entityManager.playerHitTaken,
-                        entityManager.survivalTime
-                    )
+            if (winDelay >= 1.35f) {
+                finished = true
+                view.setScreen(
+                    LevelCompleteScreen(view, level, world.starsCollected, world.score, !world.playerHitTaken, world.survivalTime, world.starsAvailable, flightParts())
                 )
                 return
             }
         }
-
-        // Tutorial progression (first game only)
-        if (!GameData.tutorialShown && tutorialStep < tutorialMessages.size) {
-            tutorialTimer += dt
-            if (tutorialTimer >= 4f) { // 4 seconds per tip
-                tutorialTimer = 0f
-                tutorialStep++
-                if (tutorialStep >= tutorialMessages.size) {
-                    GameData.tutorialShown = true
+        if (world.gameOver && !showGameOver) {
+            if (offerTime > 0f) {
+                offerTime -= dt
+                if (offerTime <= 0f) endRun()
+            } else {
+                gameOverDelay += dt
+                if (gameOverDelay >= 1.1f) {
+                    SoundManager.gameActive = false
+                    SoundManager.stopEngineLoop()
+                    if (!revived && world.survivalTime > 5f && AdManager.isRewardedReady()) {
+                        offerTime = OFFER_SECONDS
+                        MusicPlayer.duck(true)
+                    } else endRun()
                 }
             }
         }
-
-        if (entityManager.gameOver && !showGameOver) {
-            gameOverDelay += dt
-            if (gameOverDelay >= GAME_OVER_BLAST_DURATION) {
-                showGameOver = true
-                SoundManager.gameActive = false
-                stopHelicopterSound()
-                if (!scoreSubmitted) {
-                    scoreSubmitted = true
-                    isNewHighScore = entityManager.score > GameData.highScore
-                    GameData.submitScore(entityManager.score, entityManager.starsCollected)
-                    // Submit to Google Play Games leaderboard
-                    PlayGamesManager.submitScore(entityManager.score)
-                }
-                if (!challengesSubmitted) {
-                    challengesSubmitted = true
-                    DailyChallengeManager.submitGameResult(
-                        starsCollected = entityManager.starsCollected,
-                        survivalSeconds = entityManager.survivalTime.toInt(),
-                        missilesDestroyed = entityManager.missilesDestroyed,
-                        shieldsCollected = entityManager.shieldsCollected
-                    )
-                }
-                // Interstitial ad every 3rd game over
-                if (!interstitialTriggered) {
-                    interstitialTriggered = true
-                    AdManager.gameOverCount++
-                    if (AdManager.gameOverCount % 3 == 0) {
-                        surfaceView.post { AdManager.showInterstitial() }
-                    }
-                }
-                // Auto in-app review (after 5 sessions, if score >= 50)
-                if (!ratingTriggered) {
-                    ratingTriggered = true
-                    surfaceView.post { RatingManager.onGameOver(entityManager.score) }
-                }
-            }
-        }
-        if (showGameOver) {
-            gameOverAnimTimer += dt
-        }
+        if (showGameOver) gameOverTime += dt
     }
 
-    override fun render(canvas: Canvas) {
-        if (!layoutDone) return
+    private fun flightParts(): Int =
+        Parts.forFlight(world.missilesDestroyed, world.comboPasses, world.bossesDefeated, world.survivalTime)
 
-        // Dynamic gradient sky background
-        renderBackground(canvas)
+    /** How close the nearest missile is, from 0 to 1. */
+    private fun threatLevel(): Float {
+        if (world.gameOver || world.levelWon) return 0f
+        val p = world.player.position
+        val d = world.missiles.minOfOrNull { if (it.alive) it.position.distance(p) else Float.MAX_VALUE } ?: return 0f
+        return ((850f - d) / 550f).coerceIn(0f, 1f)
+    }
 
-        // Scrolling clouds
-        renderClouds(canvas)
+    private fun watchAdToRevive() {
+        offerTime = 0f
+        waitingForAd = true
+        adWait = 0f
+        var earned = false
+        AdManager.showRewarded(onRewarded = { earned = true }, onDismissed = {
+            if (waitingForAd) { if (earned) revive() else endRun() }
+        })
+    }
 
-        // Camera transform for world-space entities (with screen shake)
-        canvas.save()
-        canvas.translate(
-            -entityManager.cameraX + entityManager.shakeOffsetX,
-            -entityManager.cameraY + entityManager.shakeOffsetY
+    private fun revive() {
+        waitingForAd = false
+        revived = true
+        gameOverDelay = 0f
+        world.revive()
+        lastHull = world.hull
+        input = newInput()
+        countdown = 3f
+        MusicPlayer.duck(false)
+    }
+
+    /** Runs once per lost flight: saves results, then ads and rating prompts. */
+    private fun endRun() {
+        if (showGameOver) return
+        showGameOver = true
+        waitingForAd = false
+        offerTime = 0f
+        MusicPlayer.duck(true)
+        partsEarned = flightParts()
+        GameData.parts += partsEarned
+        SoundManager.gameActive = false
+        SoundManager.stopEngineLoop()
+        newHighScore = world.score > GameData.highScore
+        GameData.submitScore(world.score, world.starsCollected)
+        PlayGamesManager.submitScore(world.score)
+        DailyChallengeManager.submitGameResult(
+            starsCollected = world.starsCollected,
+            survivalSeconds = world.survivalTime.toInt(),
+            missilesDestroyed = world.missilesDestroyed,
+            shieldsCollected = world.shieldsCollected
         )
-        entityManager.render(canvas)
-        canvas.restore()
-
-        if (!showGameOver) {
-            // Edge arrows pointing to off-screen collectibles
-            renderEdgeArrows(canvas)
-
-            // Input overlay (screen-space)
-            if (!paused) inputManager.render(canvas)
-
-            // HUD (screen-space)
-            renderHud(canvas)
-
-            if (paused) renderPauseOverlay(canvas)
-        } else {
-            // Game-over overlay on top of gameplay
-            renderGameOverOverlay(canvas)
-        }
+        // Interstitial after every third lost flight
+        AdManager.gameOverCount++
+        // Somebody who has just watched an ad to fly on is not shown another one
+        if (AdManager.gameOverCount % 3 == 0 && !revived) view.post { AdManager.showInterstitial() }
+        view.post { RatingManager.onGameOver(world.score) }
     }
+
+    override fun buildScene(frame: Frame) {
+        if (started) scene.build(frame, w, h) else super.buildScene(frame)
+    }
+
+    // ---- Touch ----
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!layoutDone) return true
-        if (paused) {
-            if (event.action == MotionEvent.ACTION_DOWN) {
-                val x = event.x
-                val y = event.y
-                if (pauseResumeRect.contains(x, y)) {
-                    paused = false
-                    SoundManager.gameActive = true
-                    startHelicopterSound()
-                    return true
-                }
-                if (pauseMenuRect.contains(x, y)) {
-                    if (effectiveLevelConfig != null) surfaceView.setScreen(LevelSelectScreen(surfaceView)) else surfaceView.setScreen(MenuScreen(surfaceView))
-                    return true
-                }
+        if (!started) return true
+        if (waitingForAd) return true
+        if (paused || showGameOver || offerTime > 0f) return super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && event.x < u * 19f && event.y < top + u * 17f) {
+            pause()
+            return true
+        }
+        return input.onTouchEvent(event)
+    }
+
+    // ---- HUD ----
+
+    override fun draw(c: Canvas) {
+        if (!started) return
+        val fade = if (showGameOver || offerTime > 0f || waitingForAd || world.levelWon) 0f else 1f
+        edgeGlow(c, Ui.GOLD, (1f - timeScale) * 0.55f)
+        edgeGlow(c, 0xFFFF8A2B.toInt(), boostGlow * 0.4f)
+        if (world.wallWarningActive) edgeGlow(c, Ui.RED, world.wallWarningIntensity * (0.45f + 0.2f * sin(time * 14f)))
+        edgeGlow(c, 0xFFFF2038.toInt(), hitGlow * 0.8f)
+        if (world.nearMissFlashTimer > 0f) edgeGlow(c, Ui.SKY, 0.35f * world.nearMissFlashTimer / world.nearMissFlashDuration)
+
+        if (fade > 0f) {
+            worldLabels(c)
+            pointers(c)
+            if (!paused && !world.gameOver) input.render(c)
+            topBar(c)
+            powerUps(c)
+            intro(c)
+            tip(c)
+        } else if (world.levelWon) {
+            Ui.text(c, "ESCAPED!", w / 2f, h * 0.32f, u * 13f, Ui.TEXT, CENTER, shadow = true)
+        }
+        if (countdown > 0f) Ui.text(c, "${ceil(countdown).toInt()}", w / 2f, h * 0.36f, u * 24f * (0.8f + 0.2f * (countdown % 1f)), Ui.TEXT, CENTER, shadow = true)
+        if (paused) pauseSheet(c) else if (offerTime > 0f) reviveSheet(c) else if (showGameOver) gameOverSheet(c)
+    }
+
+    private fun edgeGlow(c: Canvas, color: Int, strength: Float) {
+        if (strength < 0.02f) return
+        val mask = glowMask ?: RadialGradient(
+            w / 2f, h / 2f, maxOf(w, h) * 0.62f, intArrayOf(0, 0, 0xFFFFFFFF.toInt()), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
+        ).also { glowMask = it; glowPaint.shader = it }
+        glowPaint.shader = mask
+        glowPaint.colorFilter = android.graphics.PorterDuffColorFilter(color, android.graphics.PorterDuff.Mode.SRC_IN)
+        glowPaint.alpha = (strength.coerceIn(0f, 1f) * 255).toInt()
+        c.drawRect(0f, 0f, w, h, glowPaint)
+    }
+
+    private fun onScreen(x: Float, z: Float, y: Float = 0f): Boolean =
+        scene.camera.project(x, y, z, point) && point[0] in 0f..w && point[1] in 0f..h
+
+    private fun topBar(c: Canvas) {
+        Ui.scrim(c, w, 0f, top + u * 34f, 130, 0)
+        val cy = top + u * 7.5f
+        // Pause; its touch area is handled in onTouchEvent so it never blocks steering
+        Ui.orb(c, u * 10f, cy, u * 6f, Ui.CARD, u)
+        Icon.PAUSE.draw(c, u * 10f, cy, u * 6.4f, Ui.TEXT)
+
+        Ui.text(c, Ui.number(world.score), w / 2f, cy, u * 8f, Ui.TEXT, CENTER, shadow = true)
+        pill(c, w - u * 4f, cy, Icon.STAR, "${world.starsCollected}", Ui.GOLD)
+
+        var y = cy + u * 11f
+        val cfg = level
+        if (cfg != null) {
+            val bar = RectF(u * 5f, y - u * 0.9f, w - u * 5f, y + u * 0.9f)
+            Ui.bar(c, bar, world.levelProgress, Ui.GREEN, 0x66FFFFFF)
+            val px = bar.left + bar.width() * world.levelProgress.coerceIn(0f, 1f)
+            Ui.circle(c, px, y, u * 2.2f, Ui.TEXT)
+            y += u * 7f
+            val (label, color) = objective(cfg)
+            Ui.text(c, label, u * 5f, y, u * 4.2f, color, shadow = true, maxWidth = w - u * 38f)
+            for (i in 0 until world.maxHull) {
+                Icon.SHIELD.draw(c, w - u * 7f - (world.maxHull - 1 - i) * u * 6.4f, y, u * 6f, if (i < world.hull) Ui.GREEN else 0x59FFFFFF)
             }
-            return true
-        }
-        if (showGameOver) {
-            if (event.action == MotionEvent.ACTION_DOWN) {
-                val x = event.x
-                val y = event.y
-                if (watchAdButtonRect.contains(x, y) && AdManager.isRewardedReady() && !adRewardGiven) {
-                    surfaceView.post {
-                        AdManager.showRewarded(
-                            onRewarded = {
-                                adRewardGiven = true
-                                GameData.totalStars += Constants.REWARD_AD_COINS
-                                GameData.addCoins(Constants.REWARD_AD_COINS)
-                            }
-
-                        )
-                    }
-                    return true
-                }
-                if (retryButtonRect.contains(x, y)) {
-                    surfaceView.setScreen(GameScreen(surfaceView, levelConfig = effectiveLevelConfig))
-                    return true
-                }
-                if (rateButtonRect.contains(x, y)) {
-                    surfaceView.post { RatingManager.showReview() }
-                    return true
-                }
-                if (menuButtonRect.contains(x, y)) {
-                    if (effectiveLevelConfig != null) surfaceView.setScreen(LevelSelectScreen(surfaceView)) else surfaceView.setScreen(MenuScreen(surfaceView))
-                    return true
-                }
+        } else {
+            Ui.text(c, Ui.clock(world.survivalTime.toInt()), u * 5f, y, u * 4.2f, Ui.TEXT, shadow = true)
+            if (world.maxHull > 1) for (i in 0 until world.maxHull) {
+                Icon.SHIELD.draw(c, w - u * 7f - (world.maxHull - 1 - i) * u * 6.4f, y, u * 6f, if (i < world.hull) Ui.GREEN else 0x59FFFFFF)
             }
-            return true
-        }
-        // Pause button tap
-        if (event.action == MotionEvent.ACTION_DOWN && pauseButtonRect.contains(event.x, event.y)) {
-            paused = true
-            SoundManager.gameActive = false
-            stopHelicopterSound()
-            return true
-        }
-        return inputManager.onTouchEvent(event)
-    }
-
-    override fun onSizeChanged(width: Float, height: Float) {
-        screenWidth = width
-        screenHeight = height
-        if (layoutDone) {
-            inputManager.setScreenSize(width, height)
-        }
-    }
-
-    // ── Initialisation ───────────────────────────────────────────────
-
-    @Synchronized
-    private fun initGame() {
-        if (layoutDone) return
-        val sw = GameSurfaceView.screenWidth.toFloat()
-        val sh = GameSurfaceView.screenHeight.toFloat()
-        if (sw <= 0f || sh <= 0f) return
-
-        screenWidth = sw
-        screenHeight = sh
-
-        entityManager = EntityManager()
-        entityManager.init(
-            screenWidth = screenWidth,
-            screenHeight = screenHeight,
-            planeType = planeConfig.id % 3,
-            planeColor = planeConfig.colorPrimary.toInt(),
-            hardMode = hardMode,
-            levelConfig = effectiveLevelConfig
-        )
-
-        // Load plane bitmap
-        if (planeBitmap == null) {
-            planeBitmap = loadPlaneBitmap()
-        }
-        entityManager.player.planeBitmap = planeBitmap
-        entityManager.player.bitmapRotationOffset = planeConfig.rotationOffset
-        entityManager.player.hasBuiltInGun = planeConfig.hasGun
-        entityManager.player.ability = planeConfig.ability
-        if (planeConfig.ability == com.royals.airescape.data.PlaneAbility.EXTRA_LIFE) {
-            entityManager.player.extraLifeAvailable = true
+            Ui.text(c, "Best ${Ui.number(maxOf(GameData.highScore, world.score))}", w / 2f, y - u * 2.4f, u * 3.8f, Ui.TEXT, CENTER, bold = false, shadow = true)
         }
 
-        // Load bullet bitmaps
-        if (bulletBitmap == null) {
-            bulletBitmap = loadBulletBitmap(R.drawable.bullet_red)
+        val boss = world.bosses.firstOrNull { it.alive }
+        if (boss != null) {
+            y += u * 9f
+            Ui.text(c, "TITAN", u * 5f, y, u * 4.2f, Ui.RED, shadow = true)
+            Ui.bar(c, RectF(u * 20f, y - u * 1.3f, w - u * 5f, y + u * 1.3f), boss.hp / boss.maxHp.toFloat(), Ui.RED, 0x66FFFFFF)
         }
-        entityManager.bulletBitmap = bulletBitmap
-        if (bulletGreenBitmap == null) {
-            bulletGreenBitmap = loadBulletBitmap(R.drawable.bullet_green)
+        if (world.dareMultiplier > 1) {
+            y += u * 10f
+            val color = if (world.dareMultiplier >= 5) Ui.RED else if (world.dareMultiplier >= 3) Ui.ORANGE else Ui.SKY
+            // Jumps a little with every new pass
+            val pop = 1f + 0.35f * ((world.dareTimer / EntityManager.DARE_TIME - 0.94f) / 0.06f).coerceIn(0f, 1f)
+            Ui.text(c, "x${world.dareMultiplier}", w / 2f, y, u * 10f * pop, color, CENTER, shadow = true)
+            Ui.bar(c, centred(w / 2f, y + u * 7f, u * 24f, u * 1.3f), world.dareTimer / EntityManager.DARE_TIME, color, 0x66FFFFFF)
+            y += u * 5f
         }
-        entityManager.bulletGreenBitmap = bulletGreenBitmap
-
-        // Load missile-type bitmaps
-        if (missileStraightBitmap == null) {
-            missileStraightBitmap = loadBulletBitmap(R.drawable.missile_straight)
-        }
-        entityManager.missileStraightBitmap = missileStraightBitmap
-        if (missileBouncingBitmap == null) {
-            missileBouncingBitmap = loadBulletBitmap(R.drawable.missile_bouncing)
-        }
-        entityManager.missileBouncingBitmap = missileBouncingBitmap
-        if (missileClusterBitmap == null) {
-            missileClusterBitmap = loadBulletBitmap(R.drawable.missile_cluster)
-        }
-        entityManager.missileClusterBitmap = missileClusterBitmap
-        if (missileStealthBitmap == null) {
-            missileStealthBitmap = loadBulletBitmap(R.drawable.missile_stealth)
-        }
-        entityManager.missileStealthBitmap = missileStealthBitmap
-
-        // Load Lottie blast composition
-        if (!blastLoaded) {
-            loadBlastComposition()
-        }
-
-        inputManager = when (GameData.controlType) {
-            1 -> TouchController()
-            2 -> ButtonController()
-            else -> JoystickController()
-        }
-        inputManager.setScreenSize(screenWidth, screenHeight)
-
-        layoutDone = true
-    }
-
-    private fun loadPlaneBitmap(): Bitmap? {
-        return try {
-            val drawable = ContextCompat.getDrawable(surfaceView.context, planeConfig.drawableRes)
-                ?: return null
-            val size = (Constants.PLAYER_RADIUS * 4f).toInt()
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bitmap)
-            drawable.setBounds(0, 0, size, size)
-            drawable.draw(c)
-            bitmap
-        } catch (_: Exception) {
-            null
+        if (world.comboActive) {
+            Ui.text(c, "STAR COMBO x${world.starStreak}", w / 2f, y + u * 8f, u * 4.6f, Ui.GOLD, CENTER, shadow = true)
         }
     }
 
-    private fun loadBulletBitmap(drawableRes: Int = R.drawable.bullet_red): Bitmap? {
-        return try {
-            val drawable = ContextCompat.getDrawable(surfaceView.context, drawableRes)
-                ?: return null
-            val size = (Constants.MISSILE_RADIUS * 4f).toInt()
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bitmap)
-            drawable.setBounds(0, 0, size, size)
-            drawable.draw(c)
-            bitmap
-        } catch (_: Exception) {
-            null
+    private fun objective(cfg: LevelConfig): Pair<String, Int> {
+        val left = world.finishLine?.let { ((world.player.position.y - it.yPosition) / 10f).toInt().coerceAtLeast(0) } ?: 0
+        val exit = "Exit in $left m"
+        return when (cfg.mode) {
+            LevelMode.CHECKPOINT_RECON ->
+                if (world.checkpointsCleared < world.checkpointRings.size) "Rings ${world.checkpointsCleared} / ${world.checkpointRings.size}" to Ui.GOLD else exit to Ui.GREEN
+            LevelMode.STEALTH_RADAR ->
+                if (world.stealthSpotted) "SPOTTED! Missiles incoming" to Ui.RED else "Unseen. $exit" to Ui.TEXT
+            LevelMode.TARGET_STRIKE ->
+                if (world.targetsDestroyed < world.totalTargets) "Drones ${world.targetsDestroyed} / ${world.totalTargets}" to Ui.GOLD else exit to Ui.GREEN
+            LevelMode.LOCKDOWN_SURVIVAL -> when {
+                world.lockdownTimer > 0f -> "Survive ${ceil(world.lockdownTimer).toInt()} s" to Ui.GOLD
+                world.isExtractionLocked -> "Defeat the Titan" to Ui.RED
+                else -> "Portal open! Fly to the centre" to Ui.GREEN
+            }
+            LevelMode.CANYON_RUN -> if (world.bossAlive) "Defeat the Titan" to Ui.RED else exit to Ui.TEXT
         }
     }
 
-    private fun loadBlastComposition() {
-        try {
-            val result = LottieCompositionFactory.fromAssetSync(surfaceView.context, "blast.json")
-            val composition = result.value ?: return
-            LottieBlast.preRenderFrames(composition)
-            blastLoaded = true
-        } catch (_: Exception) {
+    private fun powerUps(c: Canvas) {
+        val p = world.player
+        var y = top + u * 40f
+        val x = w - u * 11f
+        fun chip(active: Boolean, type: PowerUpType, timer: Float, duration: Float) {
+            if (!active) return
+            val color = GameScene.powerColour(type)
+            val ending = duration > 0f && timer < Constants.POWERUP_WARN_TIME && sin(time * 16f) < 0f
+            Ui.circle(c, x, y, u * 6f, Ui.CARD)
+            Ui.ring(c, x, y, u * 6f, 0x33FFFFFF, u * 0.9f)
+            Ui.arc(c, x, y, u * 6f, -90f, if (duration > 0f) 360f * (timer / duration).coerceIn(0f, 1f) else 360f, color, u * 0.9f)
+            powerIcon(c, type, x, y, u * 6.4f, if (ending) 0x66FFFFFF else color)
+            y += u * 15f
+        }
+        chip(p.shieldActive, PowerUpType.SHIELD, 1f, 0f)
+        chip(p.speedBoostActive, PowerUpType.SPEED_BOOST, p.speedBoostTimer, Constants.SPEED_BOOST_DURATION)
+        chip(p.slowMotionActive, PowerUpType.SLOW_MOTION, p.slowMotionTimer, Constants.SLOW_MOTION_DURATION)
+        chip(p.missileJammerActive, PowerUpType.MISSILE_JAMMER, p.missileJammerTimer, Constants.MISSILE_JAMMER_DURATION)
+        chip(p.doubleScoreActive, PowerUpType.DOUBLE_SCORE, p.doubleScoreTimer, Constants.DOUBLE_SCORE_DURATION)
+        chip(p.bulletShootActive, PowerUpType.BULLET_SHOOT, p.bulletShootTimer, p.loadout.gunTime)
+    }
+
+    private fun powerIcon(c: Canvas, type: PowerUpType, x: Float, y: Float, size: Float, color: Int) {
+        val icon = when (type) {
+            PowerUpType.SHIELD -> Icon.SHIELD
+            PowerUpType.SPEED_BOOST -> Icon.BOLT
+            PowerUpType.SLOW_MOTION -> Icon.HOURGLASS
+            PowerUpType.MISSILE_JAMMER -> Icon.SIGNAL
+            PowerUpType.BULLET_SHOOT -> Icon.TARGET
+            PowerUpType.DOUBLE_SCORE -> null
+        }
+        if (icon != null) icon.draw(c, x, y, size, color) else Ui.text(c, "2X", x, y, size * 0.66f, color, CENTER)
+    }
+
+    /** Text and icons attached to things in the 3D world. */
+    private fun worldLabels(c: Canvas) {
+        for (p in world.powerUps) if (p.alive && onScreen(p.position.x, p.position.y)) {
+            powerIcon(c, p.type, point[0], point[1], u * 5f, Ui.TEXT)
+        }
+        for (d in world.targetDrones) if (d.alive && onScreen(d.position.x, d.position.y, 50f) && d.hp < d.maxHp) {
+            Ui.bar(c, centred(point[0], point[1], u * 14f, u * 1.6f), d.hp / d.maxHp.toFloat(), Ui.ORANGE, 0x99000814.toInt())
+        }
+        if (GameData.colorblindMode) for (m in world.missiles) if (m.alive && m.stealthVisible && onScreen(m.position.x, m.position.y)) {
+            val letter = when (m.missileType) {
+                MissileType.HOMING -> "H"
+                MissileType.STRAIGHT -> "S"
+                MissileType.BOUNCING -> "B"
+                MissileType.CLUSTER -> "C"
+                MissileType.STEALTH -> "T"
+            }
+            Ui.circle(c, point[0] + u * 5f, point[1] - u * 5f, u * 3f, Ui.CARD)
+            Ui.text(c, letter, point[0] + u * 5f, point[1] - u * 5f, u * 4f, Ui.TEXT, CENTER)
+        }
+        for (t in world.floatingTexts) if (t.alive && scene.camera.project(t.position.x, 30f, t.position.y, point)) {
+            val a = (t.lifetime / t.maxLifetime * 2f).coerceIn(0f, 1f)
+            val half = Ui.measure(t.text, u * 4.8f) / 2f
+            val x = point[0].coerceIn(half + u * 2f, (w - half - u * 2f).coerceAtLeast(half + u * 2f))
+            Ui.text(c, t.text, x, point[1] - u * 7f, u * 4.8f, Ui.alpha(t.color or (0xFF shl 24), a), CENTER, shadow = true)
         }
     }
 
-    // ── Helicopter sound ─────────────────────────────────────────────
+    // ---- Off-screen pointers ----
 
-    // ── Game-over overlay ────────────────────────────────────────────
-
-    private fun renderGameOverOverlay(canvas: Canvas) {
-        canvas.drawRect(0f, 0f, screenWidth, screenHeight, overlayPaint)
-        val cx = screenWidth / 2f
-        val enter = (gameOverAnimTimer / 0.45f).coerceIn(0f, 1f)
-        val ease = 1f - (1f - enter) * (1f - enter)
-
-        // ── Result card ──────────────────────────────────────────────
-        val cardW = screenWidth * 0.88f
-        val cardTop = screenHeight * 0.10f + (1f - ease) * screenHeight * 0.08f
-        val cardBottom = screenHeight * 0.60f + (1f - ease) * screenHeight * 0.08f
-        val card = RectF(cx - cardW / 2f, cardTop, cx + cardW / 2f, cardBottom)
-        val accent = if (isNewHighScore) 0xFFFFD700.toInt() else 0xFF00E5FF.toInt()
-        canvas.save()
-        canvas.saveLayerAlpha(0f, 0f, screenWidth, screenHeight, (ease * 255).toInt())
-        Renderer.drawGlassPanel(canvas, card, accent, 32f)
-        val ch = card.height()
-
-        if (effectiveLevelConfig != null) {
-            val pct = (entityManager.levelProgress * 100).toInt()
-            val curM = (effectiveLevelConfig.distanceMeters * entityManager.levelProgress).toInt()
-            Renderer.drawShadowText(canvas, "LEVEL FAILED ($pct%)", cx, card.top + ch * 0.08f, screenWidth * 0.055f, 0xFFFF5252.toInt(), Paint.Align.CENTER)
-            Renderer.drawShadowText(canvas, "Reached $curM / ${effectiveLevelConfig.distanceMeters}m", cx, card.top + ch * 0.13f, screenWidth * 0.032f, 0xFFFFB74D.toInt(), Paint.Align.CENTER)
-        } else {
-            Renderer.drawShadowText(canvas, "MISSION OVER", cx, card.top + ch * 0.11f, screenWidth * 0.05f, 0xFFFF8A80.toInt(), Paint.Align.CENTER)
+    private fun pointers(c: Canvas) {
+        for (m in world.missiles) if (m.alive && m.stealthVisible) threat(c, m.position, false)
+        for (b in world.bosses) if (b.alive) threat(c, b.position, true)
+        val goal = goalPosition()
+        if (goal != null && !onScreen(goal.x, goal.y)) {
+            val e = edge(goal)
+            triangle(c, e[0], e[1], e[2], u * 5f, Ui.GOLD)
+            val meters = (goal.distance(world.player.position) / 10f).toInt()
+            Ui.text(c, "$meters m", (e[0] - cos(e[2]) * u * 10f).coerceIn(u * 9f, w - u * 9f), e[1] - sin(e[2]) * u * 8f, u * 4f, Ui.GOLD, CENTER, shadow = true)
         }
+    }
 
-        // Big score with count-up
-        val shown = (entityManager.score * ease).toInt()
-        Renderer.drawShadowText(canvas, "$shown", cx, card.top + ch * 0.30f, screenWidth * 0.17f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
-        Renderer.drawShadowText(canvas, "SCORE", cx, card.top + ch * 0.37f, screenWidth * 0.032f, 0xFF7FDBFF.toInt(), Paint.Align.CENTER)
-
-        if (isNewHighScore) {
-            val pulse = 0.75f + 0.25f * sin(gameOverAnimTimer * 5f).toFloat()
-            val badgeW = screenWidth * 0.5f
-            val badgeH = screenWidth * 0.075f
-            val by = card.top + ch * 0.46f
-            val badge = RectF(cx - badgeW / 2f, by - badgeH / 2f, cx + badgeW / 2f, by + badgeH / 2f)
-            Renderer.drawGlassPanel(canvas, badge, 0xFFFFD700.toInt(), badgeH / 2f, 0xFF6B4E00.toInt(), 0xFF3A2A00.toInt())
-            Renderer.drawShadowText(canvas, "\uD83C\uDFC6 NEW HIGH SCORE", cx, by + badgeH * 0.18f, badgeH * 0.45f, 0xFFFFD700.toInt(), Paint.Align.CENTER, (pulse * 255).toInt())
-        } else {
-            Renderer.drawShadowText(canvas, "\uD83C\uDFC6 BEST ${GameData.highScore}", cx, card.top + ch * 0.47f, screenWidth * 0.04f, 0xFFFFD700.toInt(), Paint.Align.CENTER)
+    private fun goalPosition(): Vector2? {
+        if (level == null || world.levelWon || world.gameOver) return null
+        val next = when (world.missionMode) {
+            LevelMode.CHECKPOINT_RECON -> world.checkpointRings.firstOrNull { !it.cleared }?.position
+            LevelMode.TARGET_STRIKE -> world.targetDrones.filter { it.alive }.minByOrNull { it.position.distance(world.player.position) }?.position
+            else -> null
         }
+        if (next != null) return next
+        if (world.isExtractionLocked || world.missionMode == LevelMode.CANYON_RUN) return null
+        return world.finishLine?.let { Vector2(if (it.isPortal) it.xPosition else world.player.position.x.coerceIn(-300f, 300f), it.yPosition) }
+    }
 
-        // Stat tiles: stars | coins | time
-        val totalSec = entityManager.survivalTime.toInt()
-        val stats = listOf(
-            Triple("\u2605", "${entityManager.starsCollected}", "STARS"),
-            Triple("\uD83E\uDE99", "+${entityManager.starsCollected}", "COINS"),
-            Triple("\u23F1", String.format("%d:%02d", totalSec / 60, totalSec % 60), "TIME")
-        )
-        val tileGap = screenWidth * 0.02f
-        val tileW = (cardW - tileGap * 4f) / 3f
-        val tileH = ch * 0.2f
-        val tileTop = card.top + ch * 0.56f
-        stats.forEachIndexed { i, (icon, value, label) ->
-            val l = card.left + tileGap + i * (tileW + tileGap)
-            val tile = RectF(l, tileTop, l + tileW, tileTop + tileH)
-            Renderer.drawGlassPanel(canvas, tile, 0x55FFFFFF, 16f, 0x66233358, 0x66101A33)
-            Renderer.drawShadowText(canvas, "$icon $value", tile.centerX(), tile.top + tileH * 0.52f, screenWidth * 0.043f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
-            Renderer.drawShadowText(canvas, label, tile.centerX(), tile.bottom - tileH * 0.16f, screenWidth * 0.024f, 0xFF90A4AE.toInt(), Paint.Align.CENTER)
-        }
+    private val edgeOut = FloatArray(3)
 
-        // Wallet line
-        val walletRs = String.format(java.util.Locale.US, "%.2f", GameData.totalCoins / Constants.COINS_PER_RUPEE.toFloat())
-        Renderer.drawShadowText(
-            canvas, "Wallet  \uD83E\uDE99 ${GameData.totalCoins}  (\u20B9$walletRs)",
-            cx, card.top + ch * 0.90f, screenWidth * 0.036f, 0xFFB0BEC5.toInt(), Paint.Align.CENTER
-        )
+    /** Point on the safe screen border in the direction of a world position, plus the angle. */
+    private fun edge(target: Vector2): FloatArray {
+        val p = world.player.position
+        scene.camera.project(p.x, 0f, p.y, point)
+        val cx = point[0]; val cy = point[1]
+        val a = atan2(target.y - p.y, target.x - p.x)
+        val left = u * 7f; val right = w - u * 7f; val up = top + u * 38f; val down = h - u * 12f
+        val dx = cos(a); val dy = sin(a)
+        val sx = if (dx > 0.001f) (right - cx) / dx else if (dx < -0.001f) (left - cx) / dx else Float.MAX_VALUE
+        val sy = if (dy > 0.001f) (down - cy) / dy else if (dy < -0.001f) (up - cy) / dy else Float.MAX_VALUE
+        val s = min(sx, sy).coerceAtLeast(0f)
+        edgeOut[0] = cx + dx * s; edgeOut[1] = cy + dy * s; edgeOut[2] = a
+        return edgeOut
+    }
 
-        // ── Daily challenges ─────────────────────────────────────────
+    private fun threat(c: Canvas, target: Vector2, boss: Boolean) {
+        if (onScreen(target.x, target.y)) return
+        val d = target.distance(world.player.position)
+        if (d > 1900f) return
+        val near = (1f - d / 1900f).coerceIn(0f, 1f)
+        val pulse = 0.7f + 0.3f * sin(time * (8f + 12f * near))
+        val e = edge(target)
+        triangle(c, e[0], e[1], e[2], u * (3.4f + 2.2f * near) * if (boss) 1.5f else 1f, Ui.alpha(if (near > 0.5f || boss) Ui.RED else Ui.ORANGE, pulse))
+    }
+
+    private fun triangle(c: Canvas, x: Float, y: Float, a: Float, s: Float, color: Int) {
+        val ca = cos(a); val sa = sin(a)
+        arrow.rewind()
+        arrow.moveTo(x + ca * s, y + sa * s)
+        arrow.lineTo(x - ca * s * 0.7f - sa * s * 0.85f, y - sa * s * 0.7f + ca * s * 0.85f)
+        arrow.lineTo(x - ca * s * 0.25f, y - sa * s * 0.25f)
+        arrow.lineTo(x - ca * s * 0.7f + sa * s * 0.85f, y - sa * s * 0.7f - ca * s * 0.85f)
+        arrow.close()
+        fillPaint.color = color
+        c.drawPath(arrow, fillPaint)
+    }
+
+    // ---- Messages ----
+
+    private fun intro(c: Canvas) {
+        if (!launched && launchWait > 0.4f) Ui.text(c, "GET READY", w / 2f, h * 0.34f, u * 8f, Ui.TEXT, CENTER, shadow = true)
+        val cfg = level ?: return
+        val t = world.survivalTime
+        if (t > 3.2f) return
+        val a = min(t / 0.3f, (3.2f - t) / 0.5f).coerceIn(0f, 1f)
+        val y = h * 0.34f
+        Ui.box(c, RectF(0f, y - u * 12f, w, y + u * 12f), Ui.alpha(0xB3081120.toInt(), a), 0f)
+        Ui.text(c, "LEVEL ${cfg.levelNumber}", w / 2f, y - u * 5f, u * 8f, Ui.alpha(Ui.TEXT, a), CENTER)
+        Ui.text(c, LevelSelectScreen.goal(cfg), w / 2f, y + u * 5f, u * 4.2f, Ui.alpha(Ui.GOLD, a), CENTER, bold = false, maxWidth = w - u * 10f)
+    }
+
+    private fun tip(c: Canvas) {
+        if (GameData.tutorialShown || tutorialStep >= tutorial.size || (level != null && world.survivalTime < 3.2f)) return
+        val a = min(tutorialTimer / 0.4f, (4f - tutorialTimer) / 0.4f).coerceIn(0f, 1f)
+        val msg = tutorial[tutorialStep]
+        val width = (Ui.measure(msg, u * 4.2f, false) + u * 12f).coerceAtMost(w - u * 8f)
+        val r = centred(w / 2f, h * 0.335f, width, u * 11f)
+        Ui.surface(c, r, Ui.alpha(Ui.CARD, a), u * 5.5f, u)
+        Ui.text(c, msg, w / 2f, r.centerY(), u * 4.2f, Ui.alpha(Ui.TEXT, a), CENTER, bold = false, maxWidth = width - u * 8f)
+    }
+
+    private fun pauseSheet(c: Canvas) {
+        c.drawColor(0xA0050B16.toInt())
+        modal()
+        val card = centred(w / 2f, h * 0.48f, w - u * 14f, u * 84f)
+        Ui.card(c, card, u, 0xF7101C30.toInt())
+        Ui.text(c, "Paused", w / 2f, card.top + u * 11f, u * 9f, Ui.TEXT, CENTER)
+        val note = level?.let { "Level ${it.levelNumber}" } ?: "Endless"
+        Ui.text(c, note, w / 2f, card.top + u * 20f, u * 4.2f, Ui.MUTED, CENTER, bold = false)
+        val l = card.left + u * 7f; val r = card.right - u * 7f
+        button(c, RectF(l, card.top + u * 28f, r, card.top + u * 43f), "RESUME", Icon.PLAY, Ui.GREEN) { resumeFlight() }
+        ghost(c, RectF(l, card.top + u * 47f, r, card.top + u * 60f), "RESTART", Icon.RETRY) { view.setScreen(GameScreen(view, level)) }
+        ghost(c, RectF(l, card.top + u * 64f, r, card.top + u * 77f), if (level != null) "CAMPAIGN MAP" else "MAIN MENU", Icon.HOME) { leave() }
+    }
+
+    private fun reviveSheet(c: Canvas) {
+        c.drawColor(0xB3050B16.toInt())
+        modal()
+        val card = centred(w / 2f, h * 0.48f, w - u * 12f, u * 96f)
+        Ui.card(c, card, u, 0xF7101C30.toInt())
+        Ui.text(c, "Keep flying?", w / 2f, card.top + u * 11f, u * 8f, Ui.TEXT, CENTER)
+        Ui.text(c, failNote(), w / 2f, card.top + u * 19.5f, u * 4f, Ui.MUTED, CENTER, bold = false, maxWidth = card.width() - u * 12f)
+        val cy = card.top + u * 38f
+        Ui.ring(c, w / 2f, cy, u * 11f, 0x33FFFFFF, u * 1.4f)
+        Ui.arc(c, w / 2f, cy, u * 11f, -90f, 360f * (offerTime / OFFER_SECONDS).coerceIn(0f, 1f), Ui.GOLD, u * 1.4f)
+        Ui.text(c, "${ceil(offerTime).toInt()}", w / 2f, cy, u * 10f, Ui.TEXT, CENTER)
+        Ui.text(c, "You return with a shield. Once per flight.", w / 2f, card.top + u * 56f, u * 3.8f, Ui.MUTED, CENTER, bold = false, maxWidth = card.width() - u * 12f)
+        val l = card.left + u * 7f; val r = card.right - u * 7f
+        button(c, RectF(l, card.top + u * 62f, r, card.top + u * 77f), "WATCH AD, FLY ON", Icon.VIDEO, Ui.GREEN) { watchAdToRevive() }
+        ghost(c, RectF(l, card.top + u * 80f, r, card.top + u * 91f), "NO THANKS") { endRun() }
+    }
+
+    private fun gameOverSheet(c: Canvas) {
+        val ease = 1f - (1f - (gameOverTime / 0.4f).coerceIn(0f, 1f)).let { it * it }
+        c.drawColor(Ui.alpha(0xB3050B16.toInt(), ease))
+        modal()
         val challenges = DailyChallengeManager.getTodayChallenges()
-        var nextTop = card.bottom + screenHeight * 0.02f
+        val ad = AdManager.isRewardedReady() && !adRewardGiven
+        val bodyH = 74f + challenges.size * 9f + (if (challenges.isEmpty()) 0f else 10f)
+        val buttonsH = 36f + if (ad) 17f else 0f
+        val total = u * (bodyH + buttonsH)
+        val topY = ((top + bottom - total) / 2f).coerceAtLeast(top + u * 2f) + (1f - ease) * u * 14f
+        val card = RectF(u * 6f, topY, w - u * 6f, topY + u * bodyH)
+        Ui.card(c, card, u, 0xF2101C30.toInt())
+        val l = card.left + u * 6f; val r = card.right - u * 6f
+
+        Ui.text(c, if (level != null) "Level ${level.levelNumber} failed" else "Flight over", w / 2f, card.top + u * 9f, u * 6.4f, Ui.TEXT, CENTER)
+        Ui.text(c, failNote(), w / 2f, card.top + u * 16.5f, u * 4f, Ui.MUTED, CENTER, bold = false, maxWidth = r - l)
+        Ui.text(c, Ui.number((world.score * ease).toInt()), w / 2f, card.top + u * 31f, u * 16f, Ui.TEXT, CENTER)
+        Ui.text(c, if (newHighScore) "New high score!" else "Best ${Ui.number(GameData.highScore)}", w / 2f, card.top + u * 43f, u * 4.4f, Ui.GOLD, CENTER)
+
+        val tiles = listOf("Stars" to "${world.starsCollected}", "Coins" to "+${world.starsCollected}", "Parts" to "+$partsEarned", "Time" to Ui.clock(world.survivalTime.toInt()))
+        val gap = u * 2.5f
+        val cell = (r - l - 3 * gap) / 4f
+        tiles.forEachIndexed { i, (label, value) ->
+            val t = RectF(l + i * (cell + gap), card.top + u * 50f, l + i * (cell + gap) + cell, card.top + u * 67f)
+            Ui.box(c, t, 0x1FFFFFFF, u * 3f)
+            Ui.text(c, value, t.centerX(), t.top + u * 6.5f, u * 5.6f, if (i == 2) Ui.SKY else Ui.TEXT, CENTER, maxWidth = cell - u * 2f)
+            Ui.text(c, label, t.centerX(), t.top + u * 12.8f, u * 3.6f, Ui.MUTED, CENTER, bold = false)
+        }
         if (challenges.isNotEmpty()) {
-            val rowH = screenWidth * 0.075f
-            val panelH = rowH * (challenges.size + 1) + 8f
-            val panel = RectF(cx - cardW / 2f, nextTop, cx + cardW / 2f, nextTop + panelH)
-            Renderer.drawGlassPanel(canvas, panel, 0xFFFFD700.toInt(), 20f)
-            Renderer.drawShadowText(canvas, "DAILY CHALLENGES", cx, panel.top + rowH * 0.75f, screenWidth * 0.031f, 0xFFFFD700.toInt(), Paint.Align.CENTER)
-            challenges.forEachIndexed { i, c ->
-                val y = panel.top + rowH * (i + 1) + rowH * 0.7f
-                val col = if (c.isCompleted) 0xFF00E676.toInt() else 0xFFE0E0E0.toInt()
-                val mark = if (c.isCompleted) "\u2713 " else ""
-                Renderer.drawShadowText(canvas, "$mark${c.description}", panel.left + 16f, y, screenWidth * 0.027f, col)
-                val frac = (c.progress.toFloat() / c.target.coerceAtLeast(1)).coerceIn(0f, 1f)
-                val bar = RectF(panel.right - screenWidth * 0.26f, y - screenWidth * 0.014f, panel.right - 16f - screenWidth * 0.09f, y - screenWidth * 0.004f + screenWidth * 0.004f)
-                Renderer.drawProgressPill(canvas, bar, frac, if (c.isCompleted) 0xFF00E676.toInt() else 0xFF00B0FF.toInt())
-                Renderer.drawShadowText(canvas, if (c.isCompleted) "+${c.rewardStars}\u2605" else "${c.progress}/${c.target}", panel.right - 14f, y, screenWidth * 0.026f, if (c.isCompleted) 0xFFFFD700.toInt() else 0xFF90A4AE.toInt(), Paint.Align.RIGHT)
-            }
-            nextTop = panel.bottom + screenHeight * 0.02f
-        }
-        canvas.restore()
-        canvas.restore()
-
-        // ── Buttons ──────────────────────────────────────────────────
-        val btnW = screenWidth * 0.78f
-        val btnH = screenHeight * 0.058f
-        val gap = screenHeight * 0.017f
-        val showWatchAd = AdManager.isRewardedReady() && !adRewardGiven
-        val bottomLimit = screenHeight - 0f - gap
-        var top = nextTop.coerceAtMost(bottomLimit - (btnH + gap) * (if (showWatchAd) 4 else 3))
-
-        if (showWatchAd) {
-            watchAdButtonRect.set(cx - btnW / 2f, top, cx + btnW / 2f, top + btnH)
-            Renderer.drawGlossyButton(canvas, watchAdButtonRect, "\uD83C\uDFAC WATCH AD  +${Constants.REWARD_AD_COINS} \u2605 +${Constants.REWARD_AD_COINS} \uD83E\uDE99", 0xFFFFC400.toInt(), 0xFF2B1B00.toInt())
-            top += btnH + gap
-        }
-        retryButtonRect.set(cx - btnW / 2f, top, cx + btnW / 2f, top + btnH)
-        Renderer.drawGlossyButton(canvas, retryButtonRect, "\u21BB  RETRY", 0xFF00E676.toInt(), 0xFF06210F.toInt())
-        top += btnH + gap
-        rateButtonRect.set(cx - btnW / 2f, top, cx + btnW / 2f, top + btnH)
-        Renderer.drawGlossyButton(canvas, rateButtonRect, "\u2B50 RATE US", 0xFFFF9800.toInt(), 0xFF2B1600.toInt())
-        top += btnH + gap
-        menuButtonRect.set(cx - btnW / 2f, top, cx + btnW / 2f, top + btnH)
-        Renderer.drawGlossyButton(canvas, menuButtonRect, "MENU", 0xFF607D8B.toInt(), 0xFFFFFFFF.toInt())
-    }
-
-    private fun startHelicopterSound() {
-        if (!GameData.soundEnabled) return
-        helicopterActive = true
-        // Decode on first use (cached after that)
-        SoundManager.decodeHelicopterSound(surfaceView.context, R.raw.helicopter)
-        SoundManager.startHelicopterLoop()
-    }
-
-    private fun stopHelicopterSound() {
-        helicopterActive = false
-        SoundManager.stopHelicopterLoop()
-    }
-
-    // ── Edge arrows for off-screen collectibles ─────────────────────
-
-    private fun renderEdgeArrows(canvas: Canvas) {
-        val camX = entityManager.cameraX
-        val camY = entityManager.cameraY
-        val margin = 35f  // distance from screen edge
-        val arrowSize = 28f
-
-        // Stars (gold arrows)
-        for (star in entityManager.stars) {
-            if (!star.alive) continue
-            val sx = star.position.x - camX
-            val sy = star.position.y - camY
-            if (sx in 0f..screenWidth && sy in 0f..screenHeight) continue // on screen
-            drawEdgeArrow(canvas, sx, sy, margin, arrowSize, Constants.STAR_COLOR.toInt(), 200)
-        }
-
-        // Power-ups (shield = blue, boost = orange)
-        for (pu in entityManager.powerUps) {
-            if (!pu.alive) continue
-            val sx = pu.position.x - camX
-            val sy = pu.position.y - camY
-            if (sx in 0f..screenWidth && sy in 0f..screenHeight) continue
-            val color = when (pu.type) {
-                com.royals.airescape.entity.PowerUpType.SHIELD -> Constants.SHIELD_COLOR.toInt()
-                com.royals.airescape.entity.PowerUpType.SPEED_BOOST -> Constants.SPEED_BOOST_COLOR.toInt()
-                com.royals.airescape.entity.PowerUpType.SLOW_MOTION -> Constants.SLOW_MOTION_COLOR.toInt()
-                com.royals.airescape.entity.PowerUpType.MISSILE_JAMMER -> Constants.MISSILE_JAMMER_COLOR.toInt()
-                com.royals.airescape.entity.PowerUpType.DOUBLE_SCORE -> Constants.DOUBLE_SCORE_COLOR.toInt()
-                com.royals.airescape.entity.PowerUpType.BULLET_SHOOT -> Constants.BULLET_SHOOT_COLOR.toInt()
-            }
-            drawEdgeArrow(canvas, sx, sy, margin, arrowSize, color, 200)
-        }
-    }
-
-    /**
-     * Draw a small triangle arrow at the screen edge pointing toward (sx, sy).
-     */
-    private fun drawEdgeArrow(
-        canvas: Canvas, sx: Float, sy: Float,
-        margin: Float, size: Float, color: Int, alpha: Int
-    ) {
-        val cx = screenWidth / 2f
-        val cy = screenHeight / 2f
-        val angle = atan2(sy - cy, sx - cx)
-
-        // Clamp to screen edge
-        val edgeX = sx.coerceIn(margin, screenWidth - margin)
-        val edgeY = sy.coerceIn(margin, screenHeight - margin)
-
-        arrowPaint.color = color
-        arrowPaint.alpha = alpha
-
-        // Triangle pointing in direction of the item
-        val cosA = cos(angle)
-        val sinA = sin(angle)
-        val tipX = edgeX + cosA * size
-        val tipY = edgeY + sinA * size
-        val perpX = -sinA
-        val perpY = cosA
-        val baseL_X = edgeX - cosA * size * 0.5f + perpX * size * 0.6f
-        val baseL_Y = edgeY - sinA * size * 0.5f + perpY * size * 0.6f
-        val baseR_X = edgeX - cosA * size * 0.5f - perpX * size * 0.6f
-        val baseR_Y = edgeY - sinA * size * 0.5f - perpY * size * 0.6f
-
-        arrowPath.reset()
-        arrowPath.moveTo(tipX, tipY)
-        arrowPath.lineTo(baseL_X, baseL_Y)
-        arrowPath.lineTo(baseR_X, baseR_Y)
-        arrowPath.close()
-        canvas.drawPath(arrowPath, arrowPaint)
-    }
-
-    // ── Dynamic Sky & Theme Rendering ──────────────────────────────
-
-    private fun renderBackground(canvas: Canvas) {
-        if (screenHeight != lastBgHeight || bgShader == null) {
-            lastBgHeight = screenHeight
-            val colors = when (currentTheme.id) {
-                1 -> intArrayOf(0xFF2A0845.toInt(), 0xFFFF4E50.toInt(), 0xFFF9D423.toInt()) // Sunset
-                2 -> intArrayOf(0xFF030811.toInt(), 0xFF0D1B2A.toInt(), 0xFF1B263B.toInt()) // Night
-                3 -> intArrayOf(0xFF090014.toInt(), 0xFF240046.toInt(), 0xFF3C096C.toInt()) // Cosmic Space
-                4 -> intArrayOf(0xFF00171F.toInt(), 0xFF003459.toInt(), 0xFF007EA7.toInt()) // Ocean
-                5 -> intArrayOf(0xFF880E4F.toInt(), 0xFFE91E63.toInt(), 0xFFF8BBD0.toInt()) // Sakura
-                else -> intArrayOf(0xFF004D40.toInt(), 0xFF00838F.toInt(), 0xFF26C6DA.toInt()) // Teal Sky
-            }
-            bgShader = LinearGradient(
-                0f, 0f, 0f, screenHeight,
-                colors, null, Shader.TileMode.CLAMP
-            )
-            bgGradientPaint.shader = bgShader
-        }
-        canvas.drawRect(0f, 0f, screenWidth, screenHeight, bgGradientPaint)
-
-        // Space / Night themes: draw starry background dust
-        if (currentTheme.id == 3 || currentTheme.id == 2) {
-            renderStarfield(canvas)
-        }
-
-        // Sunset theme: distant mountains silhouette
-        if (currentTheme.id == 1) {
-            renderSunsetMountains(canvas)
-        }
-    }
-
-    private fun renderStarfield(canvas: Canvas) {
-        val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
-        val camX = entityManager.cameraX * 0.08f
-        val camY = entityManager.cameraY * 0.08f
-        for (i in 0 until 40) {
-            val h = (i * 73856093L) and 0x7FFFFFFF
-            val sx = ((h % screenWidth.toInt()) - camX) % screenWidth
-            val sy = (((h / 100) % screenHeight.toInt()) - camY) % screenHeight
-            val px = if (sx < 0) sx + screenWidth else sx
-            val py = if (sy < 0) sy + screenHeight else sy
-            starPaint.alpha = (90 + (h % 165)).toInt()
-            val r = if (i % 6 == 0) 2.5f else 1.4f
-            canvas.drawCircle(px, py, r, starPaint)
-        }
-    }
-
-    private fun renderSunsetMountains(canvas: Canvas) {
-        val mtnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x882A0845.toInt()
-            style = Paint.Style.FILL
-        }
-        val path = android.graphics.Path()
-        val baseY = screenHeight * 0.90f
-        path.moveTo(0f, screenHeight)
-        path.lineTo(0f, baseY)
-        path.lineTo(screenWidth * 0.28f, baseY - screenHeight * 0.045f)
-        path.lineTo(screenWidth * 0.62f, baseY + screenHeight * 0.02f)
-        path.lineTo(screenWidth, baseY - screenHeight * 0.035f)
-        path.lineTo(screenWidth, screenHeight)
-        path.close()
-        canvas.drawPath(path, mtnPaint)
-    }
-
-    // ── Scrolling clouds ─────────────────────────────────────────────
-
-    private fun renderClouds(canvas: Canvas) {
-        // Subtle clouds for non-space themes
-        if (currentTheme.id == 3) return
-
-        val camX = entityManager.cameraX
-        val camY = entityManager.cameraY
-        val gridSize = 400f
-
-        val startCol = (camX / gridSize).toInt() - 1
-        val startRow = (camY / gridSize).toInt() - 1
-        val endCol = ((camX + screenWidth) / gridSize).toInt() + 1
-        val endRow = ((camY + screenHeight) / gridSize).toInt() + 1
-
-        for (col in startCol..endCol) {
-            for (row in startRow..endRow) {
-                val hash = (((col.toLong() * 73856093L + row.toLong() * 19349669L) and 0x7FFFFFFF) % 100).toInt()
-                if (hash < 28) {
-                    val offsetX = ((hash * 37) % gridSize.toInt()).toFloat()
-                    val offsetY = ((hash * 53) % gridSize.toInt()).toFloat()
-                    val worldX = col * gridSize + offsetX
-                    val worldY = row * gridSize + offsetY
-                    val screenX = worldX - camX
-                    val screenY = worldY - camY
-                    val size = 45f + (hash % 4) * 18f
-                    drawCloud(canvas, screenX, screenY, size)
-                }
-            }
-        }
-    }
-
-    private fun drawCloud(canvas: Canvas, cx: Float, cy: Float, size: Float) {
-        canvas.drawCircle(cx, cy, size, cloudPaint)
-        canvas.drawCircle(cx - size * 0.7f, cy + size * 0.15f, size * 0.65f, cloudPaint)
-        canvas.drawCircle(cx + size * 0.7f, cy + size * 0.15f, size * 0.65f, cloudPaint)
-        canvas.drawCircle(cx - size * 0.35f, cy - size * 0.3f, size * 0.55f, cloudPaint)
-        canvas.drawCircle(cx + size * 0.35f, cy - size * 0.3f, size * 0.55f, cloudPaint)
-    }
-
-    // ── HUD rendering ────────────────────────────────────────────────
-
-    private fun renderHud(canvas: Canvas) {
-        val pad = screenWidth * 0.035f
-        val safeTop = GameSurfaceView.safeInsetTop
-        val big = screenWidth * 0.058f
-        val small = screenWidth * 0.028f
-        val t = entityManager.survivalTime
-        val totalSeconds = t.toInt()
-        val timeStr = String.format("%d:%02d", totalSeconds / 60, totalSeconds % 60)
-        val cardH = big * 2.15f
-
-        // ── Level Progress Bar (placed at the very top, strictly ABOVE score & star cards) ──
-        val progH = small * 1.55f
-        var progBottom = safeTop
-        if (effectiveLevelConfig != null) {
-            val cfg = effectiveLevelConfig
-            val progW = screenWidth * 0.84f
-            val progX = (screenWidth - progW) / 2f
-            val progY = (safeTop + 4f).coerceAtLeast(6f)
-            progBottom = progY + progH
-
-            val pRect = RectF(progX, progY, progX + progW, progY + progH)
-            Renderer.drawGlassPanel(canvas, pRect, 0xFF00E5FF.toInt(), progH / 2f, 0xEE0B1528.toInt(), 0xEE040814.toInt())
-
-            val fillPillW = (progW - 6f) * entityManager.levelProgress
-            if (fillPillW > 0f) {
-                val fRect = RectF(progX + 3f, progY + 3f, progX + 3f + fillPillW, progY + progH - 3f)
-                Renderer.drawProgressPill(canvas, fRect, entityManager.levelProgress, 0xFF00E676.toInt())
-            }
-
-            // Moving Jet icon on track
-            val jetX = (progX + 3f + fillPillW).coerceIn(progX + 14f, progX + progW - 18f)
-            Renderer.drawShadowText(canvas, "✈", jetX, progY + progH * 0.74f, small * 0.90f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
-
-            // Finish Carrier flag on the right edge
-            Renderer.drawShadowText(canvas, "🏁", progX + progW - 10f, progY + progH * 0.74f, small * 0.75f, 0xFFFFD700.toInt(), Paint.Align.CENTER)
-
-            // Dynamic progress readout: Distance completed / Target distance (percentage) + Remaining distance
-            val curM = (cfg.distanceMeters * entityManager.levelProgress).toInt()
-            val remainingM = (cfg.distanceMeters - curM).coerceAtLeast(0)
-            val progPercent = (entityManager.levelProgress * 100).toInt()
-            val progLabel = "LVL ${cfg.levelNumber}: $curM / ${cfg.distanceMeters}m ($progPercent%)  •  ${remainingM}m LEFT"
-            Renderer.drawShadowText(canvas, progLabel, screenWidth / 2f, progY + progH * 0.72f, small * 0.70f, 0xFFFFD700.toInt(), Paint.Align.CENTER)
-        }
-
-        // ── Cards vertical position (strictly below progress bar, zero overlap) ──
-        val topY = if (effectiveLevelConfig != null) {
-            maxOf(safeTop + pad, progBottom + 8f)
-        } else {
-            safeTop + pad
-        }
-
-        // ── Score card (top-left) ───────────────────────────────────
-        val leftW = screenWidth * 0.42f
-        val leftRect = RectF(pad, topY, pad + leftW, topY + cardH)
-        Renderer.drawGlassPanel(canvas, leftRect, 0xFF00E5FF.toInt())
-        Renderer.drawShadowText(canvas, "SCORE", leftRect.left + 16f, topY + small * 1.25f, small * 0.8f, 0xFF7FDBFF.toInt())
-        Renderer.drawShadowText(canvas, "${entityManager.score}", leftRect.left + 16f, topY + small * 1.25f + big * 0.95f, big, 0xFFFFFFFF.toInt())
-        Renderer.drawShadowText(
-            canvas, "\uD83C\uDFC6 ${GameData.highScore.coerceAtLeast(entityManager.score)}",
-            leftRect.right - 14f, topY + small * 1.25f, small * 0.85f, 0xFFFFD700.toInt(), Paint.Align.RIGHT
-        )
-
-        // ── Stars / time card (top-right) ───────────────────────────
-        val rightW = screenWidth * 0.36f
-        val rightRect = RectF(screenWidth - pad - rightW, topY, screenWidth - pad, topY + cardH)
-        Renderer.drawGlassPanel(canvas, rightRect, 0xFFFFD700.toInt())
-        val starPulse = 1f + 0.08f * sin(t * 5f).toFloat()
-        Renderer.drawStar(canvas, Vector2(rightRect.left + 30f, topY + cardH * 0.32f), small * 0.95f * starPulse, 5, Constants.STAR_COLOR)
-        Renderer.drawShadowText(canvas, "${entityManager.starsCollected}", rightRect.left + 30f + small * 1.5f, topY + cardH * 0.32f + small * 0.55f, big * 0.8f, 0xFFFFFFFF.toInt())
-        Renderer.drawShadowText(canvas, "\u23F1 $timeStr", rightRect.left + 18f, topY + cardH * 0.82f, small * 0.95f, 0xFF00E5FF.toInt())
-        Renderer.drawShadowText(canvas, "+${entityManager.starsCollected}\uD83E\uDE99", rightRect.right - 14f, topY + cardH * 0.82f, small * 0.95f, 0xFFFFD700.toInt(), Paint.Align.RIGHT)
-
-        // ── Pause button (round glass) ──────────────────────────────
-        val ps = big * 1.3f
-        val py = topY + cardH + 14f
-        pauseButtonRect.set(pad, py, pad + ps, py + ps)
-        Renderer.drawGlassPanel(canvas, pauseButtonRect, 0xFF00E5FF.toInt(), ps / 2f)
-        pauseIconPaint.color = 0xFFFFFFFF.toInt()
-        val bw = ps * 0.14f
-        val bh = ps * 0.38f
-        val bTop = py + (ps - bh) / 2f
-        canvas.drawRoundRect(RectF(pad + ps * 0.34f - bw / 2f, bTop, pad + ps * 0.34f + bw / 2f, bTop + bh), 3f, 3f, pauseIconPaint)
-        canvas.drawRoundRect(RectF(pad + ps * 0.66f - bw / 2f, bTop, pad + ps * 0.66f + bw / 2f, bTop + bh), 3f, 3f, pauseIconPaint)
-
-        // ── Power-up chips (right column, with timer pills) ─────────
-        val warnTime = Constants.POWERUP_WARN_TIME
-        val p = entityManager.player
-        val bars = listOf(
-            BarInfo(p.shieldActive, Float.MAX_VALUE, Float.MAX_VALUE, "\uD83D\uDEE1 SHIELD", "SHIELD", Constants.SHIELD_COLOR),
-            BarInfo(p.speedBoostActive, p.speedBoostTimer, Constants.SPEED_BOOST_DURATION, "\u26A1 BOOST", "BOOST ENDING!", Constants.SPEED_BOOST_COLOR),
-            BarInfo(p.slowMotionActive, p.slowMotionTimer, Constants.SLOW_MOTION_DURATION, "\u231B SLOW-MO", "SLOW-MO ENDING!", Constants.SLOW_MOTION_COLOR),
-            BarInfo(p.missileJammerActive, p.missileJammerTimer, Constants.MISSILE_JAMMER_DURATION, "\uD83D\uDCE1 JAMMER", "JAMMER ENDING!", Constants.MISSILE_JAMMER_COLOR),
-            BarInfo(p.doubleScoreActive, p.doubleScoreTimer, Constants.DOUBLE_SCORE_DURATION, "2X SCORE", "2X ENDING!", Constants.DOUBLE_SCORE_COLOR),
-            BarInfo(p.bulletShootActive, p.bulletShootTimer, Constants.BULLET_SHOOT_DURATION, "\uD83C\uDFAF BULLET", "BULLET ENDING!", Constants.BULLET_SHOOT_COLOR)
-        )
-        val chipW = rightW
-        val chipH = small * 2.5f
-        var chipY = topY + cardH + 14f
-        for (bar in bars) {
-            if (!bar.active) continue
-            val expiring = bar.timer in 0f..warnTime && bar.duration != Float.MAX_VALUE
-            val flash = !expiring || (t * 8f).toInt() % 2 == 0
-            val chip = RectF(screenWidth - pad - chipW, chipY, screenWidth - pad, chipY + chipH)
-            Renderer.drawGlassPanel(canvas, chip, bar.color.toInt(), chipH * 0.35f)
-            Renderer.drawShadowText(
-                canvas, if (expiring) bar.expiringLabel else bar.label,
-                chip.left + 12f, chip.top + chipH * 0.46f, small * 0.8f,
-                bar.color.toInt(), Paint.Align.LEFT, if (flash) 255 else 110
-            )
-            val fill = if (bar.duration == Float.MAX_VALUE) 1f else (bar.timer / bar.duration).coerceIn(0f, 1f)
-            val pill = RectF(chip.left + 12f, chip.bottom - chipH * 0.27f, chip.right - 12f, chip.bottom - chipH * 0.12f)
-            Renderer.drawProgressPill(canvas, pill, fill, bar.color.toInt())
-            chipY += chipH + 8f
-        }
-
-        // ── Combo badge ─────────────────────────────────────────────
-        if (entityManager.comboActive) {
-            val pulse = 1f + 0.06f * sin(t * 6f).toFloat()
-            val bw2 = screenWidth * 0.34f * pulse
-            val bh2 = small * 2.2f * pulse
-            val cy = screenHeight * 0.115f
-            val badge = RectF(screenWidth / 2f - bw2 / 2f, cy - bh2 / 2f, screenWidth / 2f + bw2 / 2f, cy + bh2 / 2f)
-            Renderer.drawGlassPanel(canvas, badge, 0xFFFF9100.toInt(), bh2 / 2f, 0xE6663300.toInt(), 0xE6331A00.toInt())
-            Renderer.drawShadowText(canvas, "\uD83D\uDD25 COMBO x${entityManager.starStreak}", screenWidth / 2f, cy + small * 0.4f, small * 1.05f, 0xFFFFD54F.toInt(), Paint.Align.CENTER)
-        }
-
-        // ── Missile destroy streak (combo dots) ──────────────────────
-        val streak = entityManager.missileDestroyStreak
-        if (streak > 0) {
-            val need = Constants.MISSILE_DESTROY_STREAK_FOR_SHIELD
-            val sy = screenHeight * 0.265f
-            val dotR = small * 0.38f
-            val gap = dotR * 3f
-            val startX = screenWidth / 2f - (need - 1) * gap / 2f
-            Renderer.drawShadowText(canvas, "COMBO STREAK", screenWidth / 2f, sy - dotR * 2.2f, small * 0.7f, 0xFFFFD54F.toInt(), Paint.Align.CENTER)
-            for (i in 0 until need) {
-                val filled = i < streak
-                Renderer.drawCircle(canvas, Vector2(startX + i * gap, sy), dotR, if (filled) 0xFFFFB300L else 0x55FFFFFFL)
+            Ui.text(c, "Today's challenges", l, card.top + u * 75f, u * 4.2f)
+            challenges.forEachIndexed { i, ch ->
+                val y = card.top + u * (83f + i * 9f)
+                Ui.text(c, ch.description, l, y, u * 3.7f, if (ch.isCompleted) Ui.GREEN else Ui.MUTED, bold = false, maxWidth = (r - l) * 0.56f)
+                Ui.bar(c, RectF(l + (r - l) * 0.60f, y - u, l + (r - l) * 0.80f, y + u), ch.progress / ch.target.coerceAtLeast(1).toFloat(), if (ch.isCompleted) Ui.GREEN else Ui.SKY)
+                Ui.text(c, if (ch.isCompleted) "+${ch.rewardStars}" else "${ch.progress}/${ch.target}", r, y, u * 3.7f, if (ch.isCompleted) Ui.GOLD else Ui.TEXT, RIGHT, maxWidth = (r - l) * 0.18f)
             }
         }
 
-        // ── Boss warning + HP in one panel ──────────────────────────
-        if (entityManager.bossAlive) {
-            val pulse = 0.65f + 0.35f * sin(t * 8f).toFloat()
-            val warnW = screenWidth * 0.78f
-            val warnH = big * 1.9f
-            val warnY = screenHeight * 0.19f
-            val warnRect = RectF(screenWidth / 2f - warnW / 2f, warnY - warnH / 2f, screenWidth / 2f + warnW / 2f, warnY + warnH / 2f)
-            Renderer.drawGlassPanel(canvas, warnRect, 0xFFFF1744.toInt(), 16f, 0xEE4A0010.toInt(), 0xEE1A0008.toInt())
-            Renderer.drawShadowText(
-                canvas, "\u26A0 TITAN MISSILE INCOMING", screenWidth / 2f, warnRect.top + warnH * 0.4f,
-                small * 0.95f, 0xFFFF5252.toInt(), Paint.Align.CENTER, (pulse * 255).toInt().coerceIn(0, 255)
-            )
-            val boss = entityManager.bosses.firstOrNull()
-            if (boss != null && boss.alive) {
-                val frac = (boss.hp.toFloat() / boss.maxHp.toFloat()).coerceIn(0f, 1f)
-                val hp = RectF(warnRect.left + 16f, warnRect.bottom - warnH * 0.34f, warnRect.right - 16f, warnRect.bottom - warnH * 0.16f)
-                Renderer.drawProgressPill(canvas, hp, frac, 0xFFFF1744.toInt())
+        var y = card.bottom + u * 4f
+        val bl = card.left; val br = card.right
+        if (ad) {
+            button(c, RectF(bl, y, br, y + u * 14f), "WATCH AD: +${Constants.REWARD_AD_COINS} STARS AND COINS", Icon.VIDEO, Ui.SKY) {
+                AdManager.showRewarded(onRewarded = {
+                    adRewardGiven = true
+                    GameData.totalStars += Constants.REWARD_AD_COINS
+                    GameData.addCoins(Constants.REWARD_AD_COINS)
+                })
             }
+            y += u * 17f
         }
+        button(c, RectF(bl, y, br, y + u * 15f), "TRY AGAIN", Icon.RETRY, Ui.GOLD) { view.setScreen(GameScreen(view, level)) }
+        y += u * 18f
+        val half = (br - bl - gap) / 2f
+        ghost(c, RectF(bl, y, bl + half, y + u * 13f), if (level != null) "MAP" else "MENU", if (level != null) Icon.WORLD else Icon.HOME) { leave() }
+        ghost(c, RectF(br - half, y, br, y + u * 13f), "RATE US", Icon.STAR) { RatingManager.showReview() }
+    }
 
-        // ── Tutorial tooltip (first game only) ──────────────────────
-        if (!GameData.tutorialShown && tutorialStep < tutorialMessages.size) {
-            val msg = tutorialMessages[tutorialStep]
-            val tipW = screenWidth * 0.84f
-            val tipH = screenWidth * 0.11f
-            val tipY = screenHeight * 0.88f
-            val tip = RectF(screenWidth / 2f - tipW / 2f, tipY - tipH / 2f, screenWidth / 2f + tipW / 2f, tipY + tipH / 2f)
-            val fadeIn = (tutorialTimer / 0.5f).coerceIn(0f, 1f)
-            val fadeOut = if (tutorialTimer > 3.5f) 1f - ((tutorialTimer - 3.5f) / 0.5f).coerceIn(0f, 1f) else 1f
-            val a = (fadeIn * fadeOut * 255).toInt().coerceIn(0, 255)
-            canvas.saveLayerAlpha(tip.left - 10f, tip.top - 10f, tip.right + 10f, tip.bottom + 14f, a)
-            Renderer.drawGlassPanel(canvas, tip, 0xFF00E5FF.toInt(), tipH / 2f)
-            Renderer.drawShadowText(canvas, "\uD83D\uDCA1 $msg", screenWidth / 2f, tipY + screenWidth * 0.012f, screenWidth * 0.034f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
-            canvas.restore()
+    private fun failNote(): String {
+        val cfg = level ?: return "The missiles got you this time"
+        return when (cfg.mode) {
+            LevelMode.CHECKPOINT_RECON -> "Rings cleared: ${world.checkpointsCleared} of ${world.checkpointRings.size}"
+            LevelMode.TARGET_STRIKE -> "Drones destroyed: ${world.targetsDestroyed} of ${world.totalTargets}"
+            LevelMode.LOCKDOWN_SURVIVAL -> "${ceil(world.lockdownTimer).toInt()} seconds were left"
+            else -> "Reached ${(cfg.distanceMeters * world.levelProgress).toInt()} of ${cfg.distanceMeters} m"
         }
     }
 
-    // ── Pause overlay ─────────────────────────────────────────────────
-
-    private fun renderPauseOverlay(canvas: Canvas) {
-        canvas.drawRect(0f, 0f, screenWidth, screenHeight, overlayPaint)
-        val cx = screenWidth / 2f
-
-        val cardW = screenWidth * 0.8f
-        val cardH = screenHeight * 0.34f
-        val card = RectF(cx - cardW / 2f, screenHeight * 0.33f, cx + cardW / 2f, screenHeight * 0.33f + cardH)
-        Renderer.drawGlassPanel(canvas, card, 0xFF00E5FF.toInt(), 28f)
-
-        Renderer.drawShadowText(canvas, "PAUSED", cx, card.top + cardH * 0.24f, screenWidth * 0.095f, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
-        Renderer.drawShadowText(
-            canvas, "Score ${entityManager.score}  \u2022  \u2605 ${entityManager.starsCollected}",
-            cx, card.top + cardH * 0.38f, screenWidth * 0.036f, 0xFF7FDBFF.toInt(), Paint.Align.CENTER
-        )
-
-        val btnW = cardW * 0.8f
-        val btnH = cardH * 0.18f
-        val resumeTop = card.top + cardH * 0.50f
-        pauseResumeRect.set(cx - btnW / 2f, resumeTop, cx + btnW / 2f, resumeTop + btnH)
-        Renderer.drawGlossyButton(canvas, pauseResumeRect, "\u25B6  RESUME", 0xFF00E676.toInt(), 0xFF06210F.toInt())
-        val menuTop = resumeTop + btnH + cardH * 0.1f
-        pauseMenuRect.set(cx - btnW / 2f, menuTop, cx + btnW / 2f, menuTop + btnH)
-        Renderer.drawGlossyButton(canvas, pauseMenuRect, "MENU", 0xFF607D8B.toInt(), 0xFFFFFFFF.toInt())
+    private companion object {
+        const val VIEW_W = 1200f
+        const val VIEW_H = 2800f
+        private const val MAX_LAUNCH_WAIT = 6f
+        private const val OFFER_SECONDS = 7f
+        private const val MAX_AD_WAIT = 10f
+        private const val FOCUS_SPEED = 0.35f
     }
 }

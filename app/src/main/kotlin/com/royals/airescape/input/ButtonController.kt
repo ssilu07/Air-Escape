@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
+import com.royals.airescape.ui.Ui
 import com.royals.airescape.util.Vector2
 import kotlin.math.min
 
@@ -36,25 +37,6 @@ class ButtonController : InputManager {
     private var buttonSize = 70f
 
     // ── paints ──────────────────────────────────────────────────────────────
-    private val idlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF666666.toInt()
-        style = Paint.Style.FILL
-        alpha = 80
-    }
-
-    private val pressedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFAAAAAA.toInt()
-        style = Paint.Style.FILL
-        alpha = 160
-    }
-
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFCCCCCC.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 2f
-        alpha = 120
-    }
-
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.FILL
@@ -70,7 +52,7 @@ class ButtonController : InputManager {
         screenWidth = width
         screenHeight = height
 
-        buttonSize = min(width, height) * 0.065f
+        buttonSize = min(width, height) * 0.15f
         val gap = buttonSize * 0.2f
 
         // --- Left cluster (left / right) at bottom-left ────────────────────
@@ -185,12 +167,9 @@ class ButtonController : InputManager {
     private enum class ArrowDir { LEFT, RIGHT, UP, DOWN }
 
     private fun drawButton(canvas: Canvas, rect: RectF, pressed: Boolean, dir: ArrowDir) {
-        val cornerRadius = buttonSize * 0.2f
-
-        // Background
-        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, if (pressed) pressedPaint else idlePaint)
-        // Border
-        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, borderPaint)
+        val u = screenWidth / 100f
+        val r = buttonSize * if (pressed) 0.47f else 0.5f
+        Ui.orb(canvas, rect.centerX(), rect.centerY(), r, if (pressed) 0xE655B4EE.toInt() else 0x99141C28.toInt(), u)
 
         // Arrow glyph
         drawArrow(canvas, rect, dir)

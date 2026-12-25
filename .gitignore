@@ -19,3 +19,8 @@ key.properties
 app/release/
 *service-account*.json
 *play*.json
+
+# Local caches, dumps, and separate Unity project
+.kotlin/
+bash.exe.stackdump
+AirEscapeUnity/

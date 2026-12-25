@@ -32,11 +32,21 @@ object AdManager {
 
     // ── Init ─────────────────────────────────────────────────────────
 
+    /** Starts the ad SDK in the background, so the menu appears without waiting for it. */
     fun init(activity: Activity) {
         this.activity = activity
-        MobileAds.initialize(activity) {}
-        loadInterstitial()
-        loadRewarded()
+        val app = activity.applicationContext
+        Thread({
+            MobileAds.initialize(app) {
+                val act = this.activity ?: return@initialize
+                act.runOnUiThread {
+                    if (this.activity == null) return@runOnUiThread
+                    bannerAdView?.loadAd(AdRequest.Builder().build())
+                    loadInterstitial()
+                    loadRewarded()
+                }
+            }
+        }, "AdsInit").start()
     }
 
     // ── Banner ───────────────────────────────────────────────────────
@@ -61,7 +71,6 @@ object AdManager {
             bottomMargin = com.royals.airescape.engine.GameSurfaceView.safeInsetBottom.toInt()
         }
         container.addView(adView, params)
-        adView.loadAd(AdRequest.Builder().build())
         adView.visibility = View.GONE
         return adView
     }
@@ -149,7 +158,7 @@ object AdManager {
 
     /** Show rewarded ad. [onRewarded] called if user earns reward. */
     fun showRewarded(onRewarded: () -> Unit, onDismissed: (() -> Unit)? = null) {
-        val act = activity ?: return
+        val act = activity ?: run { onDismissed?.invoke(); return }
         val ad = rewardedAd
         if (ad != null) {
             ad.fullScreenContentCallback = object : FullScreenContentCallback() {
@@ -169,6 +178,7 @@ object AdManager {
             }
         } else {
             loadRewarded()
+            onDismissed?.invoke()
         }
     }
 

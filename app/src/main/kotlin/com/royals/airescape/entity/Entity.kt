@@ -1,6 +1,5 @@
 package com.royals.airescape.entity
 
-import android.graphics.Canvas
 import com.royals.airescape.util.Vector2
 
 /**
@@ -15,7 +14,4 @@ abstract class Entity(
 ) {
     /** Advance the entity state by [dt] seconds. */
     abstract fun update(dt: Float)
-
-    /** Draw the entity onto [canvas]. */
-    abstract fun render(canvas: Canvas)
 }

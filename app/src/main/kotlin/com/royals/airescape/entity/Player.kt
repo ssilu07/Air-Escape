@@ -1,17 +1,13 @@
 package com.royals.airescape.entity
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
 import com.royals.airescape.data.Constants
+import com.royals.airescape.data.Loadout
 import com.royals.airescape.data.PlaneAbility
-import com.royals.airescape.engine.Renderer
 import com.royals.airescape.util.Vector2
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.random.Random
+import kotlin.math.exp
 
 /**
  * The player-controlled plane entity.
@@ -28,13 +24,27 @@ class Player : Entity(
     // ── Visual / config ────────────────────────────────────────────
     var planeType: Int = 0
     var planeColor: Int = Constants.PLAYER_DEFAULT_COLOR.toInt()
-    /** When set, the bitmap is drawn instead of the programmatic plane shape. */
-    var planeBitmap: Bitmap? = null
-    /** Rotation offset (degrees) so the bitmap nose aligns with movement direction. */
-    var bitmapRotationOffset: Float = 90f
 
     /** Angle the plane is facing (radians, 0 = right). Starts pointing UP. */
     var angle: Float = (-PI / 2.0).toFloat()
+
+    /** Current angular velocity in rad/s. */
+    var angularVelocity: Float = 0f
+        private set
+
+    /** Normalized banking roll (-1f = full left bank, +1f = full right bank). */
+    var bankAmount: Float = 0f
+        private set
+
+    /** What this plane and its upgrades can do. */
+    var loadout: Loadout = Loadout()
+
+    /** Smoothed forward speed (px/s) with turn penalty and boost lerp. */
+    private var currentSpeed: Float = Constants.PLAYER_SPEED
+
+    /** Smooth slowdown factor used during carrier extraction landing sequence. */
+    var extractionSlowdown: Boolean = false
+    private var speedScale: Float = 1f
 
     // ── Hard-mode flag (no player speed change, kept for future use) ──
     var hardMode: Boolean = false
@@ -44,6 +54,9 @@ class Player : Entity(
         private set
     var shieldTimer: Float = 0f
         private set
+
+    /** Seconds of immunity left after taking a hit. */
+    var invulnerableTimer: Float = 0f
 
     // ── Speed boost ────────────────────────────────────────────────
     var speedBoostActive: Boolean = false
@@ -77,6 +90,8 @@ class Player : Entity(
     var bulletFireAccumulator: Float = 0f
     /** Plane has a permanent built-in gun (e.g. Jet, Rafale). */
     var hasBuiltInGun: Boolean = false
+    /** Temporary gun while a boss is alive. */
+    var bossGun: Boolean = false
 
     // ── Passive ability ──────────────────────────────────────────
     var ability: PlaneAbility = PlaneAbility.NONE
@@ -90,43 +105,16 @@ class Player : Entity(
     // Animation timer for pulsing visuals & afterburners
     var animTimer: Float = 0f
 
-    // ── Trail particles ────────────────────────────────────────────
-    data class TrailParticle(
-        var position: Vector2,
-        var alpha: Float,
-        var lifetime: Float
-    )
-
-    private val trailParticles = mutableListOf<TrailParticle>()
-    private var trailSpawnAccumulator: Float = 0f
-
-    // ── Speed boost streak particles ─────────────────────────────────
-    data class StreakParticle(
-        var position: Vector2,
-        var alpha: Float,
-        var lifetime: Float,
-        var length: Float
-    )
-    private val boostStreaks = mutableListOf<StreakParticle>()
-    private var streakSpawnAccumulator: Float = 0f
-
-    private val shieldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-    private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val streakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        strokeWidth = 2f
-        strokeCap = Paint.Cap.ROUND
-    }
-
     // ── Public helpers ─────────────────────────────────────────────
 
-    /** Effective movement speed accounting for boost. */
-    fun getSpeed(): Float {
-        var speed = Constants.PLAYER_SPEED
+    /** Effective movement speed accounting for boost lerp and aerodynamic turn penalty. */
+    fun getSpeed(): Float = currentSpeed
+
+    private fun getTargetSpeed(): Float {
+        var speed = Constants.PLAYER_SPEED * loadout.speed
         if (speedBoostActive) speed *= Constants.SPEED_BOOST_MULTIPLIER
-        return speed
+        val turnPenalty = 1f - abs(bankAmount) * Constants.PLAYER_TURN_SPEED_PENALTY
+        return speed * turnPenalty * speedScale
     }
 
     fun activateShield() {
@@ -160,7 +148,7 @@ class Player : Entity(
 
     fun activateBulletShoot() {
         bulletShootActive = true
-        bulletShootTimer = Constants.BULLET_SHOOT_DURATION
+        bulletShootTimer = loadout.gunTime
         bulletFireAccumulator = 0f
     }
 
@@ -168,21 +156,42 @@ class Player : Entity(
 
     override fun update(dt: Float) {
         animTimer += dt
-        val speed = getSpeed()
+        if (invulnerableTimer > 0f) invulnerableTimer = (invulnerableTimer - dt).coerceAtLeast(0f)
 
-        // Steer toward joystick direction when active
-        if (inputDirection.magnitude() > 0.1f) {
+        // Steer toward joystick direction when active & compute angular velocity / bank
+        var targetBank = 0f
+        if (inputDirection.magnitude() > 0.1f && dt > 0f) {
             val targetAngle = atan2(inputDirection.y, inputDirection.x)
             var angleDiff = targetAngle - angle
             // Normalize to -PI..PI
             while (angleDiff > PI.toFloat()) angleDiff -= (2f * PI).toFloat()
             while (angleDiff < -PI.toFloat()) angleDiff += (2f * PI).toFloat()
-            val maxTurn = Constants.PLAYER_TURN_RATE * dt
-            angle += angleDiff.coerceIn(-maxTurn, maxTurn)
+            val maxTurn = Constants.PLAYER_TURN_RATE * loadout.turning * dt
+            val angleDelta = angleDiff.coerceIn(-maxTurn, maxTurn)
+            angle += angleDelta
+            angularVelocity = angleDelta / dt
+            targetBank = if (maxTurn > 0f) (angleDelta / maxTurn).coerceIn(-1f, 1f) else 0f
+        } else {
+            angularVelocity = 0f
         }
 
+        // Smooth banking roll with exponential damping
+        val bankDamp = 1f - exp(-Constants.PLAYER_BANK_SMOOTHING * dt)
+        bankAmount = (bankAmount + (targetBank - bankAmount) * bankDamp).coerceIn(-1f, 1f)
+
+        // Smooth acceleration/deceleration lerp + aerodynamic turn speed penalty
+        if (extractionSlowdown) {
+            val slowLerp = 1f - exp(-4.5f * dt)
+            speedScale += (0.20f - speedScale) * slowLerp
+        } else {
+            speedScale = 1f
+        }
+        val targetSpeed = getTargetSpeed()
+        val speedLerp = 1f - exp(-Constants.PLAYER_SPEED_LERP_RATE * dt)
+        currentSpeed += (targetSpeed - currentSpeed) * speedLerp
+
         // ALWAYS move forward in the direction the plane faces
-        velocity = Vector2.fromAngle(angle) * speed
+        velocity = Vector2.fromAngle(angle) * currentSpeed
         position = position + velocity * dt
         // No screen clamping — world is infinite, camera follows
 
@@ -233,7 +242,7 @@ class Player : Entity(
             }
         }
         // Fire accumulator ticks when power-up active OR plane has built-in gun
-        if (bulletShootActive || hasBuiltInGun) {
+        if (bulletShootActive || hasBuiltInGun || bossGun) {
             bulletFireAccumulator += dt
         }
 
@@ -248,126 +257,5 @@ class Player : Entity(
 
         // Extra life: set flag at start (managed by EntityManager on first hit)
         // (no per-frame work needed)
-
-        // Trail particle spawning (always — plane is always moving)
-        trailSpawnAccumulator += dt
-        val spawnInterval = 0.02f
-        while (trailSpawnAccumulator >= spawnInterval) {
-            trailSpawnAccumulator -= spawnInterval
-            trailParticles.add(
-                TrailParticle(
-                    position = position,
-                    alpha = 1f,
-                    lifetime = Constants.TRAIL_PARTICLE_LIFETIME
-                )
-            )
-        }
-
-        // Update existing trail particles
-        val iter = trailParticles.iterator()
-        while (iter.hasNext()) {
-            val p = iter.next()
-            p.lifetime -= dt
-            p.alpha = (p.lifetime / Constants.TRAIL_PARTICLE_LIFETIME).coerceIn(0f, 1f)
-            if (p.lifetime <= 0f) iter.remove()
-        }
-
-        // Speed boost motion streaks
-        if (speedBoostActive) {
-            streakSpawnAccumulator += dt
-            val streakInterval = 0.03f
-            while (streakSpawnAccumulator >= streakInterval) {
-                streakSpawnAccumulator -= streakInterval
-                // Spawn streak at random offset from player
-                val perpAngle = angle + PI.toFloat() / 2f
-                val offset = (Random.nextFloat() - 0.5f) * radius * 3f
-                val sx = position.x + cos(perpAngle) * offset
-                val sy = position.y + sin(perpAngle) * offset
-                boostStreaks.add(StreakParticle(
-                    position = Vector2(sx, sy),
-                    alpha = 1f,
-                    lifetime = Constants.BOOST_STREAK_LIFETIME,
-                    length = 15f + Random.nextFloat() * 20f
-                ))
-            }
-        } else {
-            streakSpawnAccumulator = 0f
-        }
-        // Update streaks
-        val sIter = boostStreaks.iterator()
-        while (sIter.hasNext()) {
-            val s = sIter.next()
-            s.lifetime -= dt
-            s.alpha = (s.lifetime / Constants.BOOST_STREAK_LIFETIME).coerceIn(0f, 1f)
-            // Streaks stay in world space (player moves past them)
-            if (s.lifetime <= 0f) sIter.remove()
-        }
-    }
-
-    // ── Render ─────────────────────────────────────────────────────
-
-    override fun render(canvas: Canvas) {
-        // Speed boost motion streaks (behind everything)
-        if (boostStreaks.isNotEmpty()) {
-            val backAngle = angle + PI.toFloat() // opposite direction
-            for (s in boostStreaks) {
-                streakPaint.color = Constants.SPEED_BOOST_COLOR.toInt()
-                streakPaint.alpha = (s.alpha * 120).toInt().coerceIn(0, 255)
-                val endX = s.position.x + cos(backAngle) * s.length
-                val endY = s.position.y + sin(backAngle) * s.length
-                canvas.drawLine(s.position.x, s.position.y, endX, endY, streakPaint)
-            }
-        }
-
-        // Trail particles (drawn behind the plane)
-        for (p in trailParticles) {
-            trailPaint.color = planeColor
-            trailPaint.alpha = (p.alpha * 150).toInt().coerceIn(0, 255)
-            canvas.drawCircle(p.position.x, p.position.y, 3f, trailPaint)
-        }
-
-        // Afterburner engine exhaust flame at tail
-        val tailDist = radius * 1.15f
-        val tailPos = Vector2(
-            position.x - cos(angle) * tailDist,
-            position.y - sin(angle) * tailDist
-        )
-        val flameLen = if (speedBoostActive) {
-            30f + Random.nextFloat() * 10f
-        } else {
-            16f + 4f * sin(animTimer * 18.0).toFloat()
-        }
-        val flameWidth = if (speedBoostActive) 14f else 9f
-        Renderer.drawExhaustFlame(canvas, tailPos, angle, flameLen, flameWidth, speedBoostActive)
-
-        // Plane (bitmap or fallback shape)
-        val bmp = planeBitmap
-        if (bmp != null) {
-            canvas.save()
-            canvas.translate(position.x, position.y)
-            canvas.rotate(Math.toDegrees(angle.toDouble()).toFloat() + bitmapRotationOffset)
-            val halfW = bmp.width / 2f
-            val halfH = bmp.height / 2f
-            canvas.drawBitmap(bmp, -halfW, -halfH, null)
-            canvas.restore()
-        } else {
-            Renderer.drawPlane(canvas, position, angle, radius, planeColor.toLong(), planeType)
-        }
-
-        // Star Magnet visual orbit effect
-        if (ability == PlaneAbility.STAR_MAGNET) {
-            Renderer.drawOrbitRing(canvas, position, radius * 2.2f, animTimer, 0xFFFFD700.toInt())
-        }
-
-        // Hexagonal Energy Shield (matching Screenshot 3 & 4)
-        if (shieldActive) {
-            Renderer.drawHexagonShield(
-                canvas,
-                position,
-                radius + 15f,
-                animTimer,
-                Constants.SHIELD_COLOR.toInt()
-            )
-        }
     }
 }

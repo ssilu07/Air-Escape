@@ -1,261 +1,63 @@
 package com.royals.airescape.screen
 
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.view.MotionEvent
-import com.royals.airescape.ads.AdManager
-import com.royals.airescape.data.Constants
 import com.royals.airescape.engine.GameSurfaceView
-import com.royals.airescape.engine.Renderer
-import kotlin.math.abs
+import com.royals.airescape.engine.gl.Meshes
+import com.royals.airescape.ui.Icon
+import com.royals.airescape.ui.Ui
+import com.royals.airescape.ui.UiScreen
 
-class MissileInfoScreen(private val surfaceView: GameSurfaceView) : Screen {
+/** Field guide to the missiles, each shown as its real in-game model. */
+class MissileInfoScreen(view: GameSurfaceView) : UiScreen(view) {
+    private class Threat(val name: String, val mesh: Int, val zoom: Float, val summary: String, val facts: List<String>)
 
-    data class MissileInfo(
-        val name: String,
-        val color: Long,
-        val symbol: String,
-        val tagline: String,
-        val details: List<String>
+    private val threats = listOf(
+        Threat("Homing", Meshes.MISSILE_HOMING, 150f, "Tracks your plane steadily", listOf("Speeds up the longer it flies", "Turns wide: cut inside its curve", "Lure two of them into each other")),
+        Threat("Straight", Meshes.MISSILE_STRAIGHT, 150f, "Fast rocket on a fixed line", listOf("The fastest missile", "Never changes direction", "One sidestep is enough")),
+        Threat("Bouncing", Meshes.MISSILE_BOUNCING, 150f, "Ricochets around the area", listOf("Bounces off canyon walls", "Keeps its speed every time", "Burns out after four bounces")),
+        Threat("Cluster", Meshes.MISSILE_CLUSTER, 150f, "Splits when destroyed", listOf("Homes in like a normal missile", "Breaks into three small ones", "Destroy it from a distance")),
+        Threat("Stealth", Meshes.MISSILE_STEALTH, 150f, "Fades in and out of sight", listOf("Keeps tracking while hidden", "Shows itself for about a second", "Remember where it was heading")),
+        Threat("Titan", Meshes.BOSS, 430f, "Boss of every tenth level", listOf("Takes many hits to bring down", "Your plane gets a gun for the fight", "The exit opens once it is destroyed"))
     )
+    private var index = 0
+    override val backTarget = { MenuScreen(view) }
 
-    private val missiles: List<MissileInfo> = listOf(
-        MissileInfo(
-            "HOMING", 0xFFFF1744, "H",
-            "Tracks your plane steadily",
-            listOf("Steers toward your plane", "Ramps up speed over time", "Guide them into collisions!")
-        ),
-        MissileInfo(
-            "STRAIGHT", 0xFFFF9100, "S",
-            "High-speed rocket",
-            listOf("Moves at ultra-fast speeds", "Cannot steer or change direction", "Dodge quickly as it launches!")
-        ),
-        MissileInfo(
-            "BOUNCING", 0xFFFFEA00, "B",
-            "Edge ricochet missile",
-            listOf("Bounces off screen edges", "Retains speed on each bounce", "Creates chaotic criss-cross patterns")
-        ),
-        MissileInfo(
-            "CLUSTER", 0xFFAA00FF, "C",
-            "Splits on destruction",
-            listOf("Normal tracking behavior", "Splits into 3 mini missiles on death", "Clear out immediately after impact!")
-        ),
-        MissileInfo(
-            "STEALTH", 0xFF00E5FF, "T",
-            "Invisibility cloak",
-            listOf("Periodically vanishes from sight", "Still continues tracking your plane", "Predict its path while hidden")
-        ),
-        MissileInfo(
-            "BOSS", 0xFFD50000, "★",
-            "Giant titan missile",
-            listOf("Takes 5 hits to destroy", "Displays live health bar", "Gives +200 bonus score on defeat")
-        )
-    )
+    override fun onEnter() { Backdrop.reset(); show(0) }
+    override fun onExit() = Backdrop.reset()
+    override fun onSwipe(direction: Int) = show(index + direction)
 
-    private var screenWidth = 0f
-    private var screenHeight = 0f
-    private var layoutDone = false
-
-    private val backButtonRect = RectF()
-    private val cardRects = Array(missiles.size) { RectF() }
-
-    private var scrollOffset = 0f
-    private var totalContentHeight = 0f
-    private var lastTouchY = 0f
-    private var isDragging = false
-
-    private var cardPadding = 0f
-    private var cardW = 0f
-    private var cardH = 0f
-    private var cardGap = 0f
-    private var topMargin = 0f
-
-    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
+    private fun show(i: Int) {
+        index = (i + threats.size) % threats.size
+        Backdrop.meshId = threats[index].mesh
+        Backdrop.distance = threats[index].zoom
+        Backdrop.aimBelow = threats[index].zoom * 0.10f
     }
 
-    private val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF1E1E2E.toInt()
-        style = Paint.Style.FILL
-    }
+    override fun draw(c: Canvas) {
+        Ui.scrim(c, w, 0f, h * 0.22f, 150, 0)
+        header(c, "Threats", balance = false) { view.setScreen(MenuScreen(view)) }
+        val t = threats[index]
+        iconButton(c, u * 9f, h * 0.42f, Icon.PREV) { show(index - 1) }
+        iconButton(c, w - u * 9f, h * 0.42f, Icon.NEXT) { show(index + 1) }
 
-    private val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        isFakeBoldText = true
-    }
-
-    private val taglinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFBBBBBB.toInt()
-    }
-
-    private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF888888.toInt()
-    }
-
-    private val symbolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-
-    private val missilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val missilePath = Path()
-
-    override fun onEnter() {
-        AdManager.showBanner()
-    }
-
-    override fun onExit() {
-        AdManager.hideBanner()
-    }
-
-    override fun onBackPressed(): Boolean {
-        surfaceView.setScreen(MenuScreen(surfaceView))
-        return true
-    }
-
-    private fun layoutIfNeeded() {
-        val sw = GameSurfaceView.screenWidth.toFloat()
-        val sh = GameSurfaceView.screenHeight.toFloat()
-        if (sw <= 0f || sh <= 0f) return
-
-        screenWidth = sw
-        screenHeight = sh
-
-        val safeTop = GameSurfaceView.safeInsetTop
-        val safeBottom = GameSurfaceView.safeInsetBottom + GameSurfaceView.bannerHeight
-        val usableH = (sh - safeTop - safeBottom).coerceAtLeast(sh * 0.70f)
-
-        val padding = sw * 0.04f
-        val backBtnW = sw * 0.22f
-        val backBtnH = (usableH * 0.052f).coerceIn(70f, 130f)
-        val topY = safeTop + usableH * 0.015f
-        backButtonRect.set(padding, topY, padding + backBtnW, topY + backBtnH)
-
-        cardPadding = padding
-        cardW = sw - padding * 2f
-        cardH = usableH * 0.16f
-        cardGap = usableH * 0.018f
-        topMargin = topY + backBtnH + usableH * 0.035f
-
-        totalContentHeight = topMargin + missiles.size * (cardH + cardGap) + safeBottom
-
-        updateCardPositions()
-        layoutDone = true
-    }
-
-    private fun updateCardPositions() {
-        for (i in missiles.indices) {
-            val top = topMargin + scrollOffset + i * (cardH + cardGap)
-            cardRects[i].set(cardPadding, top, cardPadding + cardW, top + cardH)
+        val card = RectF(u * 5f, bottom - u * 62f, w - u * 5f, bottom - u * 3f)
+        Ui.card(c, card, u)
+        val l = card.left + u * 5f; val r = card.right - u * 5f
+        Ui.text(c, t.name, l, card.top + u * 8f, u * 7f)
+        Ui.text(c, "${index + 1} of ${threats.size}", r, card.top + u * 8f, u * 3.8f, Ui.MUTED, RIGHT, bold = false)
+        Ui.text(c, t.summary, l, card.top + u * 16.5f, u * 4.4f, Ui.SKY, bold = false, maxWidth = r - l)
+        t.facts.forEachIndexed { i, f ->
+            val y = card.top + u * (27f + i * 8f)
+            Ui.circle(c, l + u * 1.5f, y, u * 0.9f, Ui.GOLD)
+            Ui.text(c, f, l + u * 5f, y, u * 4.1f, bold = false, maxWidth = r - l - u * 5f)
         }
-    }
-
-    override fun update(dt: Float) {
-        if (!layoutDone) layoutIfNeeded()
-    }
-
-    override fun render(canvas: Canvas) {
-        if (!layoutDone) return
-
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
-
-        // Render cards
-        for (i in missiles.indices) {
-            val rect = cardRects[i]
-            if (rect.bottom >= topMargin && rect.top <= screenHeight) {
-                drawMissileCard(canvas, rect, missiles[i])
-            }
+        val cell = (r - l) / threats.size
+        for (i in threats.indices) {
+            val x = l + cell * i
+            val seg = RectF(x + u * 0.8f, card.bottom - u * 7f, x + cell - u * 0.8f, card.bottom - u * 5.8f)
+            Ui.box(c, seg, if (i == index) Ui.SKY else 0x33FFFFFF, u)
+            tap(RectF(x, card.bottom - u * 11f, x + cell, card.bottom - u * 1.5f)) { show(i) }
         }
-
-        // Header overlay background (sticky top)
-        val headerPaint = Paint().apply {
-            color = Constants.BACKGROUND_COLOR.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawRect(0f, 0f, screenWidth, topMargin - 10f, headerPaint)
-
-        // Back button & Title
-        Renderer.drawButton(canvas, backButtonRect, "BACK", color = 0xFF546E7A, textColor = 0xFFFFFFFF)
-
-        titlePaint.textSize = screenWidth * 0.055f
-        canvas.drawText("MISSILE GUIDE", screenWidth / 2f, backButtonRect.centerY() + titlePaint.textSize * 0.35f, titlePaint)
-    }
-
-    private fun drawMissileCard(canvas: Canvas, rect: RectF, info: MissileInfo) {
-        // Background card
-        canvas.drawRoundRect(rect, 14f, 14f, cardBgPaint)
-
-        // Accent indicator bar on left
-        val barPaint = Paint().apply {
-            color = info.color.toInt()
-            style = Paint.Style.FILL
-        }
-        val barRect = RectF(rect.left, rect.top, rect.left + 8f, rect.bottom)
-        canvas.drawRoundRect(barRect, 8f, 8f, barPaint)
-
-        // Missile Icon
-        val iconCx = rect.left + rect.height() * 0.42f
-        val iconCy = rect.centerY()
-        drawMissileIcon(canvas, iconCx, iconCy, rect.height() * 0.24f, info.color)
-
-        // Name
-        val textLeft = rect.left + rect.height() * 0.85f
-        namePaint.color = info.color.toInt()
-        namePaint.textSize = rect.height() * 0.22f
-        canvas.drawText(info.name, textLeft, rect.top + rect.height() * 0.32f, namePaint)
-
-        // Tagline
-        taglinePaint.textSize = rect.height() * 0.14f
-        canvas.drawText(info.tagline, textLeft, rect.top + rect.height() * 0.52f, taglinePaint)
-
-        // Bullets / Details
-        detailPaint.textSize = rect.height() * 0.12f
-        val bulletText = info.details.joinToString(" • ")
-        canvas.drawText(bulletText, textLeft, rect.top + rect.height() * 0.78f, detailPaint)
-    }
-
-    private fun drawMissileIcon(canvas: Canvas, cx: Float, cy: Float, size: Float, color: Long) {
-        missilePaint.color = color.toInt()
-        missilePath.reset()
-        missilePath.moveTo(cx + size, cy)
-        missilePath.lineTo(cx - size * 0.7f, cy - size * 0.6f)
-        missilePath.lineTo(cx - size * 0.7f, cy + size * 0.6f)
-        missilePath.close()
-        canvas.drawPath(missilePath, missilePaint)
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!layoutDone) return true
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                lastTouchY = event.y
-                isDragging = false
-                if (backButtonRect.contains(event.x, event.y)) {
-                    surfaceView.setScreen(MenuScreen(surfaceView))
-                    return true
-                }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val dy = event.y - lastTouchY
-                if (abs(dy) > 10f) {
-                    isDragging = true
-                }
-                if (isDragging) {
-                    scrollOffset += dy
-                    val minScroll = -(totalContentHeight - screenHeight).coerceAtLeast(0f)
-                    scrollOffset = scrollOffset.coerceIn(minScroll, 0f)
-                    lastTouchY = event.y
-                    updateCardPositions()
-                }
-            }
-        }
-        return true
     }
 }

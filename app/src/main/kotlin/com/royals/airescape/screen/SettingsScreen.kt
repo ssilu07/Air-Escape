@@ -1,345 +1,102 @@
 package com.royals.airescape.screen
 
+import android.app.backup.BackupManager
+import android.content.Intent
 import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.RectF
-import android.view.MotionEvent
+import android.net.Uri
 import com.royals.airescape.data.Constants
 import com.royals.airescape.data.GameData
 import com.royals.airescape.engine.GameSurfaceView
-import com.royals.airescape.engine.Renderer
+import com.royals.airescape.engine.HapticHelper
+import com.royals.airescape.engine.MusicPlayer
 import com.royals.airescape.engine.SoundManager
+import com.royals.airescape.ui.Icon
+import com.royals.airescape.ui.Ui
+import com.royals.airescape.ui.UiScreen
 
-/**
- * Settings screen.
- *
- * Allows the player to configure:
- * - Control scheme: Joystick / Touch / Buttons
- * - Game mode: Normal / Fast
- * - Sound: On / Off
- *
- * All settings are persisted via [GameData].
- */
-class SettingsScreen(private val surfaceView: GameSurfaceView) : Screen {
+class SettingsScreen(view: GameSurfaceView) : UiScreen(view) {
+    private var backupRequested = false
+    override val backTarget = { MenuScreen(view) }
 
-    // ── Layout ───────────────────────────────────────────────────────
-    private var screenWidth = 0f
-    private var screenHeight = 0f
-    private var layoutDone = false
+    override fun draw(c: Canvas) {
+        Ui.scrim(c, w, 0f, h, 170, 215)
+        val headerBottom = header(c, "Settings", balance = false) { view.setScreen(MenuScreen(view)) }
+        val m = u * 5f
+        list(c, RectF(0f, headerBottom, w, h)) {
+            var y = headerBottom + u * 4f - scroll
 
-    // ── Button regions ───────────────────────────────────────────────
-    // Control scheme radio buttons
-    private val joystickRect = RectF()
-    private val touchRect = RectF()
-    private val buttonsRect = RectF()
-
-    // Game mode toggle
-    private val normalModeRect = RectF()
-    private val hardModeRect = RectF()
-
-    // Sound toggle
-    private val soundOnRect = RectF()
-    private val soundOffRect = RectF()
-
-    // Colorblind toggle
-    private val cbOnRect = RectF()
-    private val cbOffRect = RectF()
-
-    // Cloud sync button
-    private val cloudSyncRect = RectF()
-
-    // Privacy policy button
-    private val privacyPolicyRect = RectF()
-
-    // Back button
-    private val backButtonRect = RectF()
-
-    // ── Paints ───────────────────────────────────────────────────────
-    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
-
-    private val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFCCCCCC.toInt()
-        isFakeBoldText = true
-        textAlign = Paint.Align.LEFT
-    }
-
-    private val optionBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val optionTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
-
-    private val selectedBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF00E676.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-
-    // ── Layout ───────────────────────────────────────────────────────
-
-    private fun layoutIfNeeded() {
-        val sw = GameSurfaceView.screenWidth.toFloat()
-        val sh = GameSurfaceView.screenHeight.toFloat()
-        if (sw <= 0f || sh <= 0f) return
-
-        screenWidth = sw
-        screenHeight = sh
-
-        val padding = sw * 0.05f
-        val optionW = (sw - padding * 4f) / 3f
-        val optionH = sh * 0.05f
-
-        // ── Control Scheme (3 radio buttons in a row) ────────────────
-        val controlY = sh * 0.18f
-        joystickRect.set(padding, controlY, padding + optionW, controlY + optionH)
-        touchRect.set(padding * 2f + optionW, controlY, padding * 2f + optionW * 2f, controlY + optionH)
-        buttonsRect.set(padding * 3f + optionW * 2f, controlY, padding * 3f + optionW * 3f, controlY + optionH)
-
-        // ── Game Mode (2 buttons in a row) ───────────────────────────
-        val modeY = sh * 0.34f
-        val modeW = (sw - padding * 3f) / 2f
-        normalModeRect.set(padding, modeY, padding + modeW, modeY + optionH)
-        hardModeRect.set(padding * 2f + modeW, modeY, padding * 2f + modeW * 2f, modeY + optionH)
-
-        // ── Sound (2 buttons in a row) ───────────────────────────────
-        val soundY = sh * 0.50f
-        soundOnRect.set(padding, soundY, padding + modeW, soundY + optionH)
-        soundOffRect.set(padding * 2f + modeW, soundY, padding * 2f + modeW * 2f, soundY + optionH)
-
-        // ── Colorblind mode (2 buttons in a row) ────────────────────
-        val cbY = sh * 0.66f
-        cbOnRect.set(padding, cbY, padding + modeW, cbY + optionH)
-        cbOffRect.set(padding * 2f + modeW, cbY, padding * 2f + modeW * 2f, cbY + optionH)
-
-        // ── Cloud sync button ──────────────────────────────────────
-        val syncW = sw * 0.5f
-        val syncH = sh * 0.042f
-        val syncY = sh * 0.76f
-        cloudSyncRect.set((sw - syncW) / 2f, syncY, (sw + syncW) / 2f, syncY + syncH)
-
-        // ── Privacy policy button ──────────────────────────────────
-        val privW = sw * 0.5f
-        val privH = sh * 0.042f
-        val privY = sh * 0.815f
-        privacyPolicyRect.set((sw - privW) / 2f, privY, (sw + privW) / 2f, privY + privH)
-
-        // ── Back button ──────────────────────────────────────────────
-        val backW = sw * 0.6f
-        val backH = sh * 0.05f
-        backButtonRect.set(
-            (sw - backW) / 2f, sh * 0.875f,
-            (sw + backW) / 2f, sh * 0.875f + backH
-        )
-
-        layoutDone = true
-    }
-
-    // ── Screen interface ─────────────────────────────────────────────
-
-    override fun update(dt: Float) {
-        if (!layoutDone) layoutIfNeeded()
-    }
-
-    override fun render(canvas: Canvas) {
-        if (!layoutDone) return
-
-        canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
-
-        val padding = screenWidth * 0.05f
-
-        // Title
-        titlePaint.textSize = screenWidth * 0.07f
-        canvas.drawText("SETTINGS", screenWidth / 2f, screenHeight * 0.09f, titlePaint)
-
-        // ── Control Scheme section ───────────────────────────────────
-        sectionPaint.textSize = screenWidth * 0.04f
-        canvas.drawText("CONTROL SCHEME", padding, screenHeight * 0.15f, sectionPaint)
-
-        val controlType = GameData.controlType
-        drawOption(canvas, joystickRect, "Joystick", controlType == 0)
-        drawOption(canvas, touchRect, "Touch", controlType == 1)
-        drawOption(canvas, buttonsRect, "Buttons", controlType == 2)
-
-        // ── Game Mode section ────────────────────────────────────────
-        canvas.drawText("GAME MODE", padding, screenHeight * 0.31f, sectionPaint)
-
-        val hardMode = GameData.hardMode
-        drawOption(canvas, normalModeRect, "Normal", !hardMode)
-        drawOption(canvas, hardModeRect, "Hard", hardMode)
-
-        // ── Sound section ────────────────────────────────────────────
-        canvas.drawText("SOUND", padding, screenHeight * 0.47f, sectionPaint)
-
-        val soundOn = GameData.soundEnabled
-        drawOption(canvas, soundOnRect, "On", soundOn)
-        drawOption(canvas, soundOffRect, "Off", !soundOn)
-
-        // ── Description text ─────────────────────────────────────────
-        val descPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF888888.toInt()
-            textAlign = Paint.Align.CENTER
-            textSize = screenWidth * 0.03f
-        }
-
-        val controlDesc = when (controlType) {
-            0 -> "Drag the virtual joystick to move"
-            1 -> "Touch anywhere to move toward that point"
-            2 -> "Use D-pad buttons to move"
-            else -> ""
-        }
-        canvas.drawText(controlDesc, screenWidth / 2f, screenHeight * 0.18f + screenHeight * 0.05f + screenWidth * 0.04f, descPaint)
-
-        val modeDesc = if (hardMode) "Faster & more missiles" else "Standard game speed"
-        canvas.drawText(modeDesc, screenWidth / 2f, screenHeight * 0.34f + screenHeight * 0.05f + screenWidth * 0.04f, descPaint)
-
-        // ── Colorblind Mode section ─────────────────────────────────
-        canvas.drawText("COLORBLIND MODE", padding, screenHeight * 0.63f, sectionPaint)
-
-        val cbOn = GameData.colorblindMode
-        drawOption(canvas, cbOnRect, "On", cbOn)
-        drawOption(canvas, cbOffRect, "Off", !cbOn)
-
-        val cbDesc = if (cbOn) "Symbols on missiles for clarity" else "Default missile appearance"
-        canvas.drawText(cbDesc, screenWidth / 2f, screenHeight * 0.66f + screenHeight * 0.05f + screenWidth * 0.04f, descPaint)
-
-        // ── Cloud sync button ───────────────────────────────────────
-        Renderer.drawButton(
-            canvas, cloudSyncRect, "CLOUD BACKUP",
-            color = 0xFF40C4FF,
-            textColor = 0xFFFFFFFF
-        )
-
-        // ── Privacy Policy button ───────────────────────────────────
-        Renderer.drawButton(
-            canvas, privacyPolicyRect, "PRIVACY POLICY",
-            color = 0xFF37474F,
-            textColor = 0xFFECEFF1
-        )
-
-        // ── Back button ──────────────────────────────────────────────
-        Renderer.drawButton(
-            canvas, backButtonRect, "BACK",
-            color = 0xFF546E7A,
-            textColor = 0xFFFFFFFF
-        )
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN && layoutDone) {
-            val x = event.x
-            val y = event.y
-
-            // Control scheme
-            if (joystickRect.contains(x, y)) {
-                GameData.controlType = 0
-                return true
+            Ui.text(c, "Controls", m, y, u * 4.4f)
+            y = choices(c, y + u * 5f, listOf("Joystick", "Follow touch", "Buttons"), GameData.controlType) { GameData.controlType = it }
+            val hint = when (GameData.controlType) {
+                1 -> "Hold a finger on the screen and the plane flies toward it."
+                2 -> "Steer with arrow buttons."
+                else -> "Put your thumb anywhere on the lower screen and drag."
             }
-            if (touchRect.contains(x, y)) {
-                GameData.controlType = 1
-                return true
-            }
-            if (buttonsRect.contains(x, y)) {
-                GameData.controlType = 2
-                return true
-            }
+            Ui.text(c, hint, m, y + u * 1f, u * 3.6f, Ui.MUTED, bold = false, maxWidth = w - 2 * m)
+            y += u * 12f
 
-            // Game mode
-            if (normalModeRect.contains(x, y)) {
-                GameData.hardMode = false
-                return true
-            }
-            if (hardModeRect.contains(x, y)) {
-                GameData.hardMode = true
-                return true
-            }
+            Ui.text(c, "Difficulty", m, y, u * 4.4f)
+            y = choices(c, y + u * 5f, listOf("Normal", "Hard"), if (GameData.hardMode) 1 else 0) { GameData.hardMode = it == 1 }
+            Ui.text(c, "Hard: missiles are faster and come more often.", m, y + u * 1f, u * 3.6f, Ui.MUTED, bold = false, maxWidth = w - 2 * m)
+            y += u * 10f
 
-            // Sound
-            if (soundOnRect.contains(x, y)) {
-                GameData.soundEnabled = true
-                SoundManager.setSoundEnabled(true)
-                return true
+            val card = RectF(m, y, w - m, y + u * 64f)
+            Ui.card(c, card, u)
+            toggle(c, card, 0, "Sound", "Engine and effects", GameData.soundEnabled) {
+                GameData.soundEnabled = it
+                SoundManager.setSoundEnabled(it)
             }
-            if (soundOffRect.contains(x, y)) {
-                GameData.soundEnabled = false
-                SoundManager.setSoundEnabled(false)
-                return true
+            toggle(c, card, 1, "Music", "Menu, flight and boss themes", GameData.musicEnabled) {
+                GameData.musicEnabled = it
+                MusicPlayer.setEnabled(it)
             }
+            toggle(c, card, 2, "Vibration", "Feedback for hits and pick-ups", GameData.hapticsEnabled) {
+                GameData.hapticsEnabled = it
+                if (it) { HapticHelper.init(view.context); HapticHelper.vibrateLight() }
+            }
+            toggle(c, card, 3, "Missile letters", "Marks each missile type with a letter", GameData.colorblindMode) { GameData.colorblindMode = it }
+            y = card.bottom + u * 6f
 
-            // Colorblind mode
-            if (cbOnRect.contains(x, y)) {
-                GameData.colorblindMode = true
-                return true
-            }
-            if (cbOffRect.contains(x, y)) {
-                GameData.colorblindMode = false
-                return true
-            }
-
-            // Cloud sync — triggers Android backup manager
-            if (cloudSyncRect.contains(x, y)) {
+            ghost(c, RectF(m, y, w - m, y + u * 14f), if (backupRequested) "BACKUP REQUESTED" else "BACK UP PROGRESS", if (backupRequested) Icon.CHECK else null) {
                 try {
-                    val bm = android.app.backup.BackupManager(surfaceView.context)
-                    bm.dataChanged()
+                    BackupManager(view.context).dataChanged()
+                    backupRequested = true
                 } catch (_: Exception) { }
-                return true
             }
-
-            // Privacy policy
-            if (privacyPolicyRect.contains(x, y)) {
+            y += u * 17f
+            ghost(c, RectF(m, y, w - m, y + u * 14f), "PRIVACY POLICY", Icon.INFO) {
                 try {
-                    val browserIntent = android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse(Constants.PRIVACY_POLICY_URL)
-                    )
-                    browserIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    surfaceView.context.startActivity(browserIntent)
+                    view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Constants.PRIVACY_POLICY_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } catch (_: Exception) { }
-                return true
             }
-
-            // Back
-            if (backButtonRect.contains(x, y)) {
-                surfaceView.setScreen(MenuScreen(surfaceView))
-                return true
-            }
+            scrollMax = y + u * 18f + scroll - bottom
         }
-        return true
     }
 
-    override fun onBackPressed(): Boolean {
-        surfaceView.setScreen(MenuScreen(surfaceView))
-        return true
+    private fun choices(c: Canvas, y: Float, labels: List<String>, selected: Int, pick: (Int) -> Unit): Float {
+        val m = u * 5f
+        val row = RectF(m, y, w - m, y + u * 14f)
+        Ui.card(c, row, u)
+        val cell = row.width() / labels.size
+        labels.forEachIndexed { i, label ->
+            val r = RectF(row.left + i * cell + u, row.top + u, row.left + (i + 1) * cell - u, row.bottom - u)
+            if (i == selected) Ui.surface(c, r, Ui.SKY, u * 5f, u, raised = false)
+            Ui.text(c, label, r.centerX(), r.centerY(), u * 4.1f, if (i == selected) Ui.INK else Ui.TEXT, CENTER, maxWidth = r.width() - u * 2f)
+            tap(r) { pick(i) }
+        }
+        return row.bottom + u * 3f
     }
 
-    // ── Option button rendering ──────────────────────────────────────
-
-    private fun drawOption(canvas: Canvas, rect: RectF, label: String, selected: Boolean) {
-        // Background
-        if (selected) {
-            optionBgPaint.color = 0xFF00E676.toInt()
-            optionBgPaint.alpha = 60
-        } else {
-            optionBgPaint.color = 0xFF333333.toInt()
-            optionBgPaint.alpha = 200
-        }
-        canvas.drawRoundRect(rect, 12f, 12f, optionBgPaint)
-
-        // Selected border
-        if (selected) {
-            canvas.drawRoundRect(rect, 12f, 12f, selectedBorderPaint)
-        }
-
-        // Label text
-        optionTextPaint.textSize = rect.height() * 0.4f
-        optionTextPaint.color = if (selected) 0xFF00E676.toInt() else 0xFFCCCCCC.toInt()
-        val textY = rect.centerY() - (optionTextPaint.descent() + optionTextPaint.ascent()) / 2f
-        canvas.drawText(label, rect.centerX(), textY, optionTextPaint)
+    private fun toggle(c: Canvas, card: RectF, row: Int, title: String, note: String, on: Boolean, set: (Boolean) -> Unit) {
+        val rowH = card.height() / 4f
+        val r = RectF(card.left, card.top + row * rowH, card.right, card.top + (row + 1) * rowH)
+        if (row > 0) Ui.box(c, RectF(r.left + u * 5f, r.top, r.right - u * 5f, r.top + u * 0.3f), Ui.LINE, 0f)
+        Ui.text(c, title, r.left + u * 5f, r.top + rowH * 0.36f, u * 4.4f)
+        Ui.text(c, note, r.left + u * 5f, r.top + rowH * 0.69f, u * 3.5f, Ui.MUTED, bold = false, maxWidth = r.width() - u * 30f)
+        val sw = RectF(r.right - u * 19f, r.centerY() - u * 3.8f, r.right - u * 5f, r.centerY() + u * 3.8f)
+        Ui.box(c, sw, if (on) Ui.GREEN else 0xFF33445E.toInt(), u * 3.8f)
+        Ui.circle(c, if (on) sw.right - u * 3.8f else sw.left + u * 3.8f, sw.centerY(), u * 3f, Ui.TEXT)
+        tap(r) { set(!on) }
     }
 }

@@ -6,6 +6,10 @@ object Constants {
     const val PLAYER_SPEED = 400f            // px/s
     const val PLAYER_RADIUS = 15f
     const val PLAYER_TURN_RATE = 8.0f       // rad/s (steering speed)
+    const val PLAYER_BANK_SMOOTHING = 10.0f // exponential damping rate for banking roll
+    const val PLAYER_TURN_SPEED_PENALTY = 0.09f // max aerodynamic speed reduction in sharp turns
+    const val PLAYER_SPEED_LERP_RATE = 6.0f // acceleration/deceleration lerp rate
+    const val PLAYER_BANK_SCALE_FACTOR = 0.22f // visual wing-axis compression at full bank
 
     // Missiles
     const val MISSILE_INITIAL_SPEED = 350f   // px/s

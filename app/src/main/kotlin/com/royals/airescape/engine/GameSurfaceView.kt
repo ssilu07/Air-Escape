@@ -1,53 +1,80 @@
 package com.royals.airescape.engine
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.view.KeyEvent
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.opengl.GLSurfaceView
+import android.view.Choreographer
 import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
-import com.royals.airescape.data.Constants
-import com.royals.airescape.screen.Screen
+import android.view.View
+import android.widget.FrameLayout
+import com.royals.airescape.data.GameData
+import com.royals.airescape.engine.gl.FrameQueue
+import com.royals.airescape.engine.gl.Palette
+import com.royals.airescape.engine.gl.Terrain
+import com.royals.airescape.engine.gl.WorldRenderer
 import com.royals.airescape.screen.MenuScreen
+import com.royals.airescape.screen.Screen
 
 /**
- * Custom SurfaceView that hosts the game loop and delegates
- * update / render / touch to the currently active [Screen].
+ * Hosts the game: a 3D OpenGL surface at the back and a transparent canvas for menus and HUD on top.
+ *
+ * Input, simulation and scene building all run on the main thread, paced by the display. The GL
+ * thread only ever sees finished frames, so neither side can observe half-updated game state.
  */
-class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, GameLoop.Callback {
+@SuppressLint("ViewConstructor")
+class GameSurfaceView(context: Context) : FrameLayout(context), Choreographer.FrameCallback {
 
-    private var gameLoop: GameLoop? = null
+    private val frames = FrameQueue()
+    private val renderer = WorldRenderer(frames)
+    private val world = GLSurfaceView(context).apply {
+        setEGLContextClientVersion(2)
+        setEGLConfigChooser(WorldRenderer.ConfigChooser())
+        preserveEGLContextOnPause = true
+        setRenderer(renderer)
+        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+    }
+    private val startSky = Paint()
+    private val overlay = object : View(context) {
+        override fun onDraw(canvas: Canvas) {
+            // Sky stands in for the 3D world while the graphics driver is still starting up
+            if (!renderer.started) canvas.drawPaint(startSky)
+            currentScreen?.render(canvas)
+        }
+    }
+
     var currentScreen: Screen? = null
         private set
 
+    private var running = false
+    private var lastNanos = 0L
+    private var accumulator = 0f
+
+    /** True once the ground near the camera can be seen. */
+    fun isLandscapeReady(terrain: Terrain): Boolean = renderer.readyTerrain === terrain
+
     init {
-        holder.addCallback(this)
         isFocusable = true
         isFocusableInTouchMode = true
+        addView(world, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(overlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
     companion object {
-        @Volatile
+        /** Very sharp displays render the world at this width; menus stay at native resolution. */
+        private const val MAX_WORLD_WIDTH = 1080
+        private const val STEP = 1f / 60f
+
         var screenWidth: Int = 0
             private set
-
-        @Volatile
         var screenHeight: Int = 0
             private set
-
-        @Volatile
         var safeInsetTop: Float = 0f
-
-        @Volatile
         var safeInsetBottom: Float = 0f
-
-        @Volatile
         var bannerHeight: Float = 0f
-
-        fun getUsableTop(): Float = safeInsetTop
-
-        fun getUsableBottom(withBanner: Boolean = false): Float =
-            screenHeight.toFloat() - safeInsetBottom - (if (withBanner) bannerHeight else 0f)
     }
 
     // ---- Public API ----
@@ -55,88 +82,84 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
     fun setScreen(screen: Screen) {
         currentScreen?.onExit()
         currentScreen = screen
+        MusicPlayer.duck(false)
+        MusicPlayer.play(screen.music)
         if (screenWidth > 0 && screenHeight > 0) {
             screen.onSizeChanged(screenWidth.toFloat(), screenHeight.toFloat())
         }
         screen.onEnter()
+        overlay.invalidate()
     }
 
     fun resume() {
-        if ((gameLoop == null || !gameLoop!!.running) && holder.surface.isValid) {
-            gameLoop = GameLoop(this).also { it.startLoop() }
+        world.onResume()
+        MusicPlayer.setEnabled(GameData.musicEnabled)
+        MusicPlayer.resume(context)
+        if (!running) {
+            running = true
+            lastNanos = 0L
+            Choreographer.getInstance().postFrameCallback(this)
         }
     }
 
     fun pause() {
         currentScreen?.onExit()
-        gameLoop?.stopLoop()
-        gameLoop = null
+        MusicPlayer.pause()
+        running = false
+        Choreographer.getInstance().removeFrameCallback(this)
+        world.onPause()
     }
 
     fun resumeScreen() {
         currentScreen?.onEnter()
     }
 
-    // ---- SurfaceHolder.Callback ----
+    // ---- Layout ----
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        if (currentScreen == null) {
-            currentScreen = MenuScreen(this)
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+        screenWidth = w
+        screenHeight = h
+        val sky = Palette.of(0)
+        startSky.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), sky.skyTop, sky.fog, Shader.TileMode.CLAMP)
+        val shortSide = minOf(w, h)
+        if (shortSide > MAX_WORLD_WIDTH) {
+            val k = MAX_WORLD_WIDTH / shortSide.toFloat()
+            world.holder.setFixedSize((w * k).toInt(), (h * k).toInt())
+        } else {
+            world.holder.setSizeFromLayout()
         }
-        gameLoop = GameLoop(this).also { it.startLoop() }
+        val screen = currentScreen
+        if (screen == null) setScreen(MenuScreen(this)) else screen.onSizeChanged(w.toFloat(), h.toFloat())
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        screenWidth = width
-        screenHeight = height
-    }
+    // ---- Frame loop ----
 
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        gameLoop?.stopLoop()
-        gameLoop = null
-    }
-
-    // ---- GameLoop.Callback ----
-
-    override fun update(dt: Float) {
-        currentScreen?.update(dt)
-    }
-
-    override fun render() {
-        val canvas: Canvas?
-        try {
-            canvas = holder.lockCanvas()
-        } catch (_: Exception) {
-            return
+    override fun doFrame(now: Long) {
+        if (!running) return
+        Choreographer.getInstance().postFrameCallback(this)
+        val elapsed = if (lastNanos == 0L) STEP else ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+        lastNanos = now
+        accumulator += elapsed
+        // Tolerance keeps a 60 Hz display at exactly one step per picture
+        while (accumulator >= STEP * 0.98f) {
+            accumulator -= STEP
+            currentScreen?.update(STEP)
         }
-        if (canvas == null) return
-
-        try {
-            canvas.drawColor(Constants.BACKGROUND_COLOR.toInt())
-            currentScreen?.render(canvas)
-        } finally {
-            try {
-                holder.unlockCanvasAndPost(canvas)
-            } catch (_: Exception) {
-                // Surface may have been destroyed between lock and unlock
-            }
+        accumulator = accumulator.coerceAtLeast(0f)
+        val screen = currentScreen ?: return
+        frames.acquire()?.let { frame ->
+            screen.buildScene(frame)
+            frames.publish(frame)
+            world.requestRender()
         }
+        overlay.invalidate()
     }
 
     // ---- Touch ----
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        return currentScreen?.onTouchEvent(event) ?: super.onTouchEvent(event)
-    }
-
-    // ---- Back key ----
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (currentScreen?.onBackPressed() == true) {
-                return true
-            }
-        }
-        return super.onKeyDown(keyCode, event)
-    }
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        currentScreen?.onTouchEvent(event) ?: super.onTouchEvent(event)
 }

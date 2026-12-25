@@ -10,13 +10,16 @@ import com.royals.airescape.util.Vector2
  *
  * The player touches anywhere on the screen and the character moves toward that
  * point.  A small crosshair is drawn at the touch location while the finger is
- * down.  [setPlayerPosition] must be called each frame so [getDirection] can
+ * down.  [planePosition] must be updated each frame so [getDirection] can
  * compute the vector from the player to the touch target.
  */
 class TouchController : InputManager {
 
     // ── state ───────────────────────────────────────────────────────────────
     private var touchPosition: Vector2? = null
+
+    /** Where the plane currently appears on screen; set by the game every step. */
+    var planePosition = Vector2.ZERO
 
     // ── screen dimensions ───────────────────────────────────────────────────
     private var screenWidth = 0f
@@ -65,8 +68,7 @@ class TouchController : InputManager {
 
     override fun getDirection(): Vector2 {
         val target = touchPosition ?: return Vector2.ZERO
-        val center = Vector2(screenWidth / 2f, screenHeight / 2f)
-        val delta = target - center
+        val delta = target - planePosition
         return if (delta.magnitude() > arrivalThreshold) delta.normalized() else Vector2.ZERO
     }
 

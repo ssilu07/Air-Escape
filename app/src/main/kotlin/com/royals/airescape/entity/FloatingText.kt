@@ -1,7 +1,5 @@
 package com.royals.airescape.entity
 
-import android.graphics.Canvas
-import android.graphics.Paint
 import com.royals.airescape.util.Vector2
 
 /**
@@ -13,16 +11,11 @@ class FloatingText(
     val text: String,
     val color: Int = 0xFFFFD700.toInt(),
     val size: Float = 26f,
-    private val maxLifetime: Float = 0.85f
+    val maxLifetime: Float = 0.85f
 ) {
     var lifetime: Float = maxLifetime
     var alive: Boolean = true
         private set
-
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        isFakeBoldText = true
-        textAlign = Paint.Align.CENTER
-    }
 
     fun update(dt: Float) {
         // Float upward
@@ -33,12 +26,4 @@ class FloatingText(
         }
     }
 
-    fun render(canvas: Canvas) {
-        if (!alive) return
-        val alpha = (lifetime / maxLifetime).coerceIn(0f, 1f)
-        paint.textSize = size
-        paint.color = color
-        paint.alpha = (alpha * 255).toInt().coerceIn(0, 255)
-        canvas.drawText(text, position.x, position.y, paint)
-    }
 }

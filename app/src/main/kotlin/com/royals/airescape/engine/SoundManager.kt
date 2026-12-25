@@ -4,57 +4,79 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.random.Random
 
 /**
- * Programmatic retro sound effects using [AudioTrack].
- * All tone generation runs on a background thread so the game loop is never blocked.
+ * Engine and effect sounds using [AudioTrack]. The sounds themselves come from [AudioFiles].
+ * All loading and playback runs on background threads so the game loop is never blocked.
  */
 object SoundManager {
 
     private const val SAMPLE_RATE = 22050
-    private var soundEnabled = true
+    private const val ENGINE_CHUNK_SAMPLES = 2048
+    private const val MISSILE_WARNING_COOLDOWN_MS = 1800L
+
+    @Volatile private var soundEnabled = true
     /** When false, gameplay sound effects are suppressed (game over, ads, etc.). */
     @Volatile var gameActive = false
     private var executor: ExecutorService? = null
+    @Volatile private var lastWarningTimeMs = 0L
 
     private fun ensureExecutor(): ExecutorService {
         if (executor == null || executor!!.isShutdown) {
-            executor = Executors.newSingleThreadExecutor { r ->
-                Thread(r, "SoundManager").apply { isDaemon = true }
-            }
+            // Several effects may overlap. When all voices are busy a sound is dropped, never queued late.
+            executor = ThreadPoolExecutor(
+                0, 10, 10L, TimeUnit.SECONDS, SynchronousQueue(),
+                { r -> Thread(r, "SoundManager").apply { isDaemon = true } },
+                ThreadPoolExecutor.DiscardPolicy()
+            )
         }
         return executor!!
     }
 
     fun setSoundEnabled(enabled: Boolean) {
         soundEnabled = enabled
+        if (!enabled) {
+            stopEngineLoop()
+        }
     }
 
     fun isSoundEnabled(): Boolean = soundEnabled
 
     // ---- Cached sound buffers (generated once, reused every play) ----
 
-    private val soundCache = HashMap<String, ShortArray>(8)
+    private val soundCache = HashMap<String, ShortArray>(12)
 
     private fun cachedBuffer(key: String, generator: () -> ShortArray): ShortArray {
-        return soundCache.getOrPut(key) { generator() }
+        return synchronized(soundCache) {
+            soundCache.getOrPut(key) { generator() }
+        }
     }
 
     // ---- Public sound methods ----
 
-    fun playExplosion() = playAsync {
-        playBuffer(cachedBuffer("explosion") {
-            generateBuffer(300, 220f, 55f, Waveform.SQUARE, 0.7f, true)
-        })
+    fun playExplosion() = playEffect("explosion", 0.08f)
+
+    /** Whoosh of a missile that has just missed. */
+    fun playNearMiss() = playEffect("near_miss", 0.08f)
+
+    /** Two short beeps for an incoming missile, rate-limited by cooldown. */
+    fun playMissileWarning() {
+        if (!soundEnabled || !gameActive) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastWarningTimeMs < MISSILE_WARNING_COOLDOWN_MS) return
+        lastWarningTimeMs = now
+        playEffect("warning", 0f)
     }
 
     fun playStarCollect() = playAsync {
@@ -74,142 +96,81 @@ object SoundManager {
         })
     }
 
-    fun playShieldHit() = playAsync {
-        playBuffer(cachedBuffer("shield") {
-            generateBuffer(180, 1200f, 600f, Waveform.SINE, 0.6f, true)
-        })
+    fun playShieldHit() = playEffect("shield_hit", 0.05f)
+
+    fun playBulletFire() = playEffect("gun", 0.07f, 0.45f)
+
+    fun playMissileCollide() = playEffect("explosion_small", 0.10f)
+
+    // ---- Effects from files ----
+
+    private val effects = ConcurrentHashMap<String, Pcm>()
+
+    private fun loadEffects(context: Context) {
+        for (name in arrayOf("gun", "explosion", "explosion_small", "near_miss", "warning", "shield_hit")) {
+            if (!effects.containsKey(name)) AudioFiles.effect(context, name)?.let { effects[name] = it }
+        }
     }
 
-    fun playGameOver() = playAsync {
-        playBuffer(cachedBuffer("gameover") {
-            val buf1 = generateBuffer(200, 440f, 440f, Waveform.SQUARE, 0.5f, false)
-            val buf2 = generateBuffer(200, 350f, 350f, Waveform.SQUARE, 0.5f, false)
-            val buf3 = generateBuffer(400, 260f, 130f, Waveform.SQUARE, 0.5f, true)
-            val combined = ShortArray(buf1.size + buf2.size + buf3.size)
-            buf1.copyInto(combined, 0)
-            buf2.copyInto(combined, buf1.size)
-            buf3.copyInto(combined, buf1.size + buf2.size)
-            combined
-        })
+    /** [vary] shifts the pitch a little each time, so repeated shots and blasts do not sound copied. */
+    private fun playEffect(name: String, vary: Float, volume: Float = 1f) {
+        val sound = effects[name] ?: return
+        playAsync {
+            val pitch = 1f + (Random.nextFloat() * 2f - 1f) * vary
+            playBuffer(sound.data, (sound.rate * pitch).toInt(), volume)
+        }
     }
 
-    /** Very short, quiet "pew" for player bullet fire. */
-    fun playBulletFire() = playAsync {
-        playBuffer(cachedBuffer("bullet") {
-            generateBuffer(50, 1400f, 800f, Waveform.SINE, 0.15f, true)
-        })
-    }
+    // ---- Engine continuous loop (propeller or jet) ----
 
-    fun playMissileCollide() = playAsync {
-        playBuffer(cachedBuffer("collide") {
-            generateBuffer(200, 300f, 100f, Waveform.SQUARE, 0.5f, true)
-        })
-    }
-
-    fun playBackgroundHum() = playAsync {
-        playBuffer(cachedBuffer("hum") {
-            generateBuffer(500, 60f, 60f, Waveform.SINE, 0.08f, false)
-        })
-    }
-
-    // ---- Helicopter continuous loop (AudioTrack streaming, truly gapless) ----
-
-    @Volatile private var helicopterPcm: ShortArray? = null
+    private val engines = HashMap<String, Pcm>() // Used by the engine worker only
     @Volatile private var helicopterTrack: AudioTrack? = null
     @Volatile private var helicopterLooping = false
     private var helicopterThread: Thread? = null
-    private var helicopterSampleRate = 44100
+    @Volatile private var activeBaseSampleRate = 44100
+    @Volatile private var activeBaseVolume = 0.5f
+    @Volatile private var activeIsJet = false
+    @Volatile private var smoothedPitchMult = 1.0f
+    @Volatile private var smoothedVolume = 0.5f
+    @Volatile private var lastAppliedRate = 0
+    @Volatile private var lastAppliedVolume = -1f
 
-    /** Decode a raw MP3 resource into a PCM ShortArray. Call once. */
-    fun decodeHelicopterSound(context: Context, rawResId: Int) {
-        if (helicopterPcm != null) return
-        try {
-            val afd = context.resources.openRawResourceFd(rawResId)
-            val extractor = MediaExtractor()
-            extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            afd.close()
+    /** Decoding, starting and stopping the engine take turns here, away from the main thread. */
+    private val engineWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "EngineSound").apply { isDaemon = true } }
+    @Volatile private var engineWanted = false
 
-            val format = extractor.getTrackFormat(0)
-            helicopterSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: return
-
-            extractor.selectTrack(0)
-            val codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
-            codec.start()
-
-            val pcmBytes = mutableListOf<Byte>()
-            val info = MediaCodec.BufferInfo()
-            var inputDone = false
-
-            while (true) {
-                // Feed input
-                if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(10_000)
-                    if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val read = extractor.readSampleData(inBuf, 0)
-                        if (read < 0) {
-                            codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(inIdx, 0, read, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
-                // Drain output
-                val outIdx = codec.dequeueOutputBuffer(info, 10_000)
-                if (outIdx >= 0) {
-                    val outBuf = codec.getOutputBuffer(outIdx)!!
-                    val chunk = ByteArray(info.size)
-                    outBuf.get(chunk)
-                    pcmBytes.addAll(chunk.toList())
-                    codec.releaseOutputBuffer(outIdx, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
-                    break
-                }
-            }
-
-            codec.stop()
-            codec.release()
-            extractor.release()
-
-            // Convert bytes to ShortArray (little-endian PCM 16-bit)
-            val byteArr = pcmBytes.toByteArray()
-            val shortBuf = ByteBuffer.wrap(byteArr).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            val shorts = ShortArray(shortBuf.remaining())
-            shortBuf.get(shorts)
-
-            // If stereo, mix down to mono
-            if (channelCount == 2) {
-                val mono = ShortArray(shorts.size / 2)
-                for (i in mono.indices) {
-                    mono[i] = ((shorts[i * 2].toInt() + shorts[i * 2 + 1].toInt()) / 2).toShort()
-                }
-                helicopterPcm = mono
-            } else {
-                helicopterPcm = shorts
-            }
-        } catch (_: Exception) { }
+    fun startEngine(context: Context, isJet: Boolean) {
+        if (!soundEnabled) return
+        engineWanted = true
+        val app = context.applicationContext
+        engineWorker.execute {
+            val name = if (isJet) "engine_jet" else "engine_prop"
+            val sound = engines[name] ?: AudioFiles.engine(app, name)?.also { engines[name] = it }
+            if (engineWanted && sound != null) startEngineLoop(sound, isJet)
+            loadEffects(app)
+        }
     }
 
-    /** Start looping the helicopter sound (gapless). */
-    fun startHelicopterLoop(volume: Float = 0.25f) {
+    /** Start looping the plane-appropriate engine sound (propeller or jet). */
+    private fun startEngineLoop(sound: Pcm, isJet: Boolean, volume: Float = 0.5f) {
         if (!soundEnabled) return
-        val pcm = helicopterPcm ?: return
         if (helicopterLooping) return
-        helicopterLooping = true
 
-        // Apply volume to a copy of the buffer
-        val scaled = ShortArray(pcm.size) { i ->
-            (pcm[i] * volume).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-        }
+        val pcm = sound.data
+        val sampleRate = sound.rate
+        if (pcm.isEmpty()) return
+
+        helicopterLooping = true
+        activeIsJet = isJet
+        activeBaseSampleRate = sampleRate
+        activeBaseVolume = volume.coerceIn(0.05f, 1.0f)
+        smoothedPitchMult = 1.0f
+        smoothedVolume = activeBaseVolume
+        lastAppliedRate = sampleRate
+        lastAppliedVolume = activeBaseVolume
 
         val minBuf = AudioTrack.getMinBufferSize(
-            helicopterSampleRate,
+            sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
@@ -222,55 +183,109 @@ object SoundManager {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setSampleRate(helicopterSampleRate)
+                    .setSampleRate(sampleRate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .build()
             )
-            .setBufferSizeInBytes(maxOf(minBuf, scaled.size * 2))
+            .setBufferSizeInBytes(maxOf(minBuf, ENGINE_CHUNK_SAMPLES * 4))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
+
+        try {
+            track.setVolume(activeBaseVolume)
+        } catch (_: Exception) { }
 
         helicopterTrack = track
         track.play()
 
         helicopterThread = Thread({
+            var offset = 0
             try {
                 while (helicopterLooping) {
                     val t = helicopterTrack ?: break
-                    val written = t.write(scaled, 0, scaled.size)
+                    val remaining = pcm.size - offset
+                    val count = minOf(ENGINE_CHUNK_SAMPLES, remaining)
+                    val written = t.write(pcm, offset, count)
                     if (written < 0) break
+                    offset += count
+                    if (offset >= pcm.size) offset = 0
                 }
             } catch (_: Exception) { }
-        }, "HelicopterLoop").apply { isDaemon = true; start() }
+        }, "EngineLoop").apply { isDaemon = true; start() }
     }
 
-    /** Stop the helicopter loop. */
-    fun stopHelicopterLoop() {
+    /**
+     * Smoothly modulate engine pitch and volume based on current speed ratio and boost state.
+     * Safe to call every frame from the game loop; non-blocking and no-op if sound is disabled.
+     */
+    fun setEngineIntensity(speedRatio: Float, boosting: Boolean) {
+        if (!soundEnabled || !helicopterLooping) return
+        val track = helicopterTrack ?: return
+        if (track.state != AudioTrack.STATE_INITIALIZED) return
+
+        val clampedRatio = speedRatio.coerceIn(0.6f, 2.0f)
+        val targetPitch = if (activeIsJet) {
+            (0.86f + (clampedRatio - 0.8f) * 0.32f + (if (boosting) 0.20f else 0f)).coerceIn(0.78f, 1.45f)
+        } else {
+            (0.85f + (clampedRatio - 0.8f) * 0.28f + (if (boosting) 0.18f else 0f)).coerceIn(0.78f, 1.38f)
+        }
+        val targetVol = (activeBaseVolume * (0.82f + (clampedRatio - 0.8f) * 0.35f + (if (boosting) 0.30f else 0f)))
+            .coerceIn(0.05f, 0.75f)
+
+        // Smooth interpolation to avoid abrupt steps
+        smoothedPitchMult += (targetPitch - smoothedPitchMult) * 0.15f
+        smoothedVolume += (targetVol - smoothedVolume) * 0.15f
+
+        val newRate = (activeBaseSampleRate * smoothedPitchMult).toInt()
+            .coerceIn((activeBaseSampleRate * 0.5f).toInt(), (activeBaseSampleRate * 2.0f).toInt())
+
+        try {
+            if (abs(newRate - lastAppliedRate) >= 40) {
+                track.setPlaybackRate(newRate)
+                lastAppliedRate = newRate
+            }
+            if (abs(smoothedVolume - lastAppliedVolume) >= 0.01f) {
+                track.setVolume(smoothedVolume)
+                lastAppliedVolume = smoothedVolume
+            }
+        } catch (_: Exception) { }
+    }
+
+    /** Stop the engine loop and release its AudioTrack cleanly. */
+    fun stopEngineLoop() {
+        engineWanted = false
+        helicopterLooping = false
+        engineWorker.execute { releaseEngine() }
+    }
+
+    private fun releaseEngine() {
         helicopterLooping = false
         val thread = helicopterThread
         helicopterThread = null
-        try {
-            // Wait for the streaming thread to exit before touching the track
-            thread?.join(1000)
-        } catch (_: Exception) { }
-        // Now that the thread is done, safely stop and release
         val track = helicopterTrack
         helicopterTrack = null
         try {
+            thread?.join(250)
+        } catch (_: Exception) { }
+        try {
+            track?.pause()
+            track?.flush()
             track?.stop()
             track?.release()
         } catch (_: Exception) { }
     }
 
     fun release() {
-        stopHelicopterLoop()
+        stopEngineLoop()
         executor?.shutdownNow()
         executor = null
-        soundCache.clear()
+        synchronized(soundCache) {
+            soundCache.clear()
+        }
     }
 
-    // ---- Internal helpers ----
+    // ---- Internal synthesis & playback helpers ----
 
     private enum class Waveform { SINE, SQUARE }
 
@@ -279,7 +294,7 @@ object SoundManager {
         try {
             ensureExecutor().submit {
                 try {
-                    if (gameActive) block()
+                    if (soundEnabled && gameActive) block()
                 } catch (_: Exception) {
                     // Swallow audio errors silently
                 }
@@ -322,10 +337,10 @@ object SoundManager {
         return buffer
     }
 
-    private fun playBuffer(buffer: ShortArray) {
-        val bufferSize = buffer.size * 2 // 2 bytes per short
+    private fun playBuffer(buffer: ShortArray, rate: Int = SAMPLE_RATE, volume: Float = 1f) {
+        val bufferSize = buffer.size * 2
         val minBuf = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE,
+            rate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
@@ -340,7 +355,7 @@ object SoundManager {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setSampleRate(SAMPLE_RATE)
+                    .setSampleRate(rate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .build()
@@ -349,13 +364,19 @@ object SoundManager {
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
 
-        track.write(buffer, 0, buffer.size)
-        track.play()
-
-        // Block until playback finishes, then release
-        val durationMs = (buffer.size * 1000L) / SAMPLE_RATE + 50
-        Thread.sleep(durationMs)
-        track.stop()
-        track.release()
+        try {
+            track.write(buffer, 0, buffer.size)
+            track.setVolume(volume)
+            track.play()
+            val durationMs = (buffer.size * 1000L) / rate + 50
+            Thread.sleep(durationMs)
+        } finally {
+            try {
+                track.stop()
+            } catch (_: Exception) { }
+            try {
+                track.release()
+            } catch (_: Exception) { }
+        }
     }
 }

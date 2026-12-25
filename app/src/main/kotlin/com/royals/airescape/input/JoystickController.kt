@@ -17,6 +17,7 @@ class JoystickController : InputManager {
     private var baseCenter = Vector2.ZERO
     private var thumbPosition = Vector2.ZERO
     private var outerRadius = 120f
+    private var home = Vector2.ZERO
     private var innerRadius = 60f
     private var thumbRadius = 30f
 
@@ -36,21 +37,21 @@ class JoystickController : InputManager {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.STROKE
         strokeWidth = 3f
-        alpha = 60
+        alpha = 130
     }
 
     private val outerRingActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.STROKE
         strokeWidth = 3f
-        alpha = 100
+        alpha = 200
     }
 
     private val innerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
-        alpha = 70
+        alpha = 110
     }
 
     private val innerRingActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -63,13 +64,13 @@ class JoystickController : InputManager {
     private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.FILL
-        alpha = 100
+        alpha = 200
     }
 
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.FILL
-        alpha = 80
+        alpha = 190
     }
 
     private val arrowActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -77,6 +78,9 @@ class JoystickController : InputManager {
         style = Paint.Style.FILL
         alpha = 160
     }
+
+    /** Dark disc keeps the stick readable over bright landscapes. */
+    private val backPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x59081120 }
 
     private val arrowPath = Path()
 
@@ -89,7 +93,10 @@ class JoystickController : InputManager {
         outerRadius = min(width, height) * 0.16f
         innerRadius = outerRadius * 0.5f
         thumbRadius = innerRadius * 0.45f
-        baseCenter = Vector2(width / 2f, height - outerRadius * 1.4f)
+        home = Vector2(width / 2f, height - outerRadius * 1.7f)
+        baseCenter = home
+        active = false
+        activePointerId = -1
         thumbPosition = baseCenter
     }
 
@@ -101,7 +108,12 @@ class JoystickController : InputManager {
                 val touchY = event.getY(pointerIndex)
                 val touch = Vector2(touchX, touchY)
 
-                if (!active && touch.distance(baseCenter) <= outerRadius * 1.5f) {
+                // The stick appears under the thumb, anywhere on the lower part of the screen
+                if (!active && touchY > screenHeight * 0.3f) {
+                    baseCenter = Vector2(
+                        touchX.coerceIn(outerRadius, (screenWidth - outerRadius).coerceAtLeast(outerRadius)),
+                        touchY.coerceAtMost(screenHeight - outerRadius * 0.6f)
+                    )
                     active = true
                     activePointerId = event.getPointerId(pointerIndex)
                     thumbPosition = clampThumb(touch)
@@ -124,7 +136,8 @@ class JoystickController : InputManager {
                 if (active) {
                     active = false
                     activePointerId = -1
-                    thumbPosition = baseCenter
+                    baseCenter = home
+                    thumbPosition = home
                     return true
                 }
             }
@@ -135,7 +148,8 @@ class JoystickController : InputManager {
                 if (pointerId == activePointerId) {
                     active = false
                     activePointerId = -1
-                    thumbPosition = baseCenter
+                    baseCenter = home
+                    thumbPosition = home
                     return true
                 }
             }
@@ -152,6 +166,8 @@ class JoystickController : InputManager {
         val outerRing = if (active) outerRingActivePaint else outerRingPaint
         val innerRing = if (active) innerRingActivePaint else innerRingPaint
         val arrow = if (active) arrowActivePaint else arrowPaint
+
+        canvas.drawCircle(baseCenter.x, baseCenter.y, outerRadius, backPaint)
 
         // Outer ring
         canvas.drawCircle(baseCenter.x, baseCenter.y, outerRadius, outerRing)
