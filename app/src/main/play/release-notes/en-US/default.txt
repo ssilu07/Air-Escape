@@ -1,7 +1,5 @@
-- NEW 500 Campaign Levels across 50 Sector Operations!
-- Natural Smooth Kinetic Roadmap: Silky swipe scrolling & mini-map
-- New Hazards: Floating Air Mines, Laser Gates & Thunderstorms
-- Aircraft Carrier Finish Line with 3-Star Mission Ratings
-- Boss Battles every 10 levels & Apex Titans every 50 levels
-- Upgraded Top HUD: Crisp live distance progress tracking
-- Balanced Power-Up mechanics & performance enhancements
+- Brand-new 3D OpenGL visuals, dynamic terrain & aircraft effects
+- Upgraded audio engine with jet/prop sounds, adaptive music & haptics
+- New hazards & missions: Rotating Lasers, Wall Turrets, Wind Zones & Split Barriers
+- Aircraft Upgrade system & sleek redesigned HUD and screens
+- Improved controls, smoother gameplay & performance optimizations
