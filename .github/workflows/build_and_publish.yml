@@ -74,7 +74,7 @@ jobs:
           fi
 
       - name: Build Release APK & Bundle (AAB)
-        run: ./gradlew assembleRelease bundleRelease --stacktrace
+        run: ./gradlew assembleRelease bundleRelease --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
@@ -98,7 +98,8 @@ jobs:
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
             TAG_NAME="${{ inputs.release_tag }}"
           else
-            TAG_NAME="release-v1.3-$(date +'%Y%m%d-%H%M%S')"
+            APP_VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts || echo "1.8.1")
+            TAG_NAME="release-v${APP_VERSION}-$(date +'%Y%m%d-%H%M%S')"
           fi
           echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
 
@@ -154,5 +155,5 @@ jobs:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_STORE_JSON_KEY || secrets.PLAYSTORE_JSON_KEY || secrets.PLAY_STORE_JSON || secrets.SERVICE_ACCOUNT_JSON }}
           packageName: com.royals.airescape
           releaseFiles: app/build/outputs/bundle/release/*.aab
-          track: ${{ inputs.play_track || 'internal' }}
+          track: ${{ inputs.play_track || 'production' }}
           status: completed

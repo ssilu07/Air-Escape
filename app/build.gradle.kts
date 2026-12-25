@@ -47,8 +47,8 @@ android {
         applicationId = "com.royals.airescape"
         minSdk = 24
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.8.1"
     }
 
     buildTypes {
